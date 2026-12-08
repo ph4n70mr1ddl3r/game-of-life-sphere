@@ -36,8 +36,8 @@ where each cell has 6 neighbors (a cell is born with exactly 2 live neighbors an
 survives with 3 or 4). Presets for Classic Life, HighLife, Day & Night, Seeds, Maze,
 and Coral are included; pentagons just apply the same counts to their 5 neighbors.
 
-Alive cells glow; color encodes age (aqua → blue → violet); the surface stays perfectly
-smooth — liveness is color-only, no cells pop out.
+Cells are flat: they simply brighten when alive — aqua → blue → violet as they age — and
+darken when dead. Nothing pops out of the surface.
 The sparkline tracks population over the last ~140 generations.
 
 ## Files

@@ -70,8 +70,8 @@ function parseRule(s) {
 }
 let rule = parseRule($('rule').value);
 
-// one hexagonal/pentagonal prism, base at z=0, height 1 (scaled per instance)
-function prismGeometry(sides) {
+// flat regular polygon (hexagon/pentagon), lying in the local XY plane
+function flatPolyGeometry(sides) {
   const sh = new THREE.Shape();
   for (let k = 0; k < sides; k++) {
     const a = (k / sides) * Math.PI * 2;
@@ -79,7 +79,7 @@ function prismGeometry(sides) {
     k === 0 ? sh.moveTo(x, y) : sh.lineTo(x, y);
   }
   sh.closePath();
-  return new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false });
+  return new THREE.ShapeGeometry(sh);
 }
 
 function buildWorld(freq) {
@@ -108,14 +108,14 @@ function buildWorld(freq) {
   gen = 0; pop = 0; history = [];
 
   const mat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.55, metalness: 0.12, flatShading: true, side: THREE.DoubleSide,
+    color: 0xffffff, roughness: 0.55, metalness: 0.12, flatShading: true,
   });
   const hexIdx = [], pentIdx = [];
   cells.forEach((c, i) => (c.pent ? pentIdx : hexIdx).push(i));
   hexIds = hexIdx; pentIds = pentIdx;
 
-  hexMesh = new THREE.InstancedMesh(prismGeometry(6), mat, hexIdx.length);
-  pentMesh = new THREE.InstancedMesh(prismGeometry(5), mat, pentIdx.length);
+  hexMesh = new THREE.InstancedMesh(flatPolyGeometry(6), mat, hexIdx.length);
+  pentMesh = new THREE.InstancedMesh(flatPolyGeometry(5), mat, pentIdx.length);
   hexMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);  // rewritten on every state change
   pentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
@@ -134,13 +134,14 @@ function buildWorld(freq) {
   );
   group.add(occluder);
 
-  // faint cell borders in the seams
+  // faint cell borders in the seams (just below the cell layer, so they only
+  // show through the gaps)
   const lp = [];
   for (const c of cells) {
     const P = c.poly;
     for (let k = 0; k < P.length; k++) {
       const a = P[k], b = P[(k + 1) % P.length];
-      lp.push(a.x * 1.004, a.y * 1.004, a.z * 1.004, b.x * 1.004, b.y * 1.004, b.z * 1.004);
+      lp.push(a.x * 0.995, a.y * 0.995, a.z * 0.995, b.x * 0.995, b.y * 0.995, b.z * 0.995);
     }
   }
   const lg = new THREE.BufferGeometry();
@@ -200,8 +201,8 @@ function step() {
 }
 
 // ---------------- per-instance visuals ----------------
-// cells stay perfectly flush with the sphere; liveness is conveyed by color alone
-const CELL_H = 0.02;
+// cells are flat polygons lying directly on the sphere; liveness is conveyed
+// by brightness alone (dark dead → bright aqua newborn → violet elder)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
@@ -215,9 +216,9 @@ function updateInstances() {
     const c = cells[i];
 
     _q.setFromUnitVectors(Z_AXIS, c.n);
-    _p.copy(c.n).multiplyScalar(0.995);
+    _p.copy(c.n); // flat on the sphere, no height
     const s = c.r * 0.92; // shrink slightly for seams
-    _s.set(s, s, CELL_H);
+    _s.set(s, s, 1);
     _m.compose(_p, _q, _s);
 
     if (alive[i]) {
@@ -328,8 +329,8 @@ function paintAt(e) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // include the inner occluder: a click that lands in a seam between cells must
-  // not fall through and toggle a back-facing cell on the far side of the sphere
-  // (prisms are DoubleSide, so their inner faces are raycastable).
+  // not fall through and toggle a cell on the far side of the sphere — the
+  // dark occluder is always the nearest hit in a gap, so those clicks no-op.
   const hit = raycaster.intersectObjects([hexMesh, pentMesh, occluder])[0];
   if (!hit || hit.object === occluder) return;
   const cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
