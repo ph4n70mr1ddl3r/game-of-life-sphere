@@ -1,0 +1,47 @@
+# HexaSphere — Game of Life on a hexagonal sphere
+
+Conway-style cellular automaton running on a **Goldberg polyhedron**: a sphere tiled with
+hexagons, plus exactly 12 pentagons. (All-hexagon spheres are mathematically impossible —
+Euler's formula `V − E + F = 2` forces the 12 pentagons, just like on a soccer ball.)
+
+The sphere is generated as the dual of a subdivided icosahedron (class-I geodesic),
+so every cell is edge-adjacent to exactly 6 others — or 5 if it's a pentagon.
+
+## Run
+
+ES modules need to be served over HTTP (any static server works):
+
+```sh
+python3 -m http.server 8000
+# then open http://localhost:8000
+```
+
+or `npx serve .` — or `npm start`.
+
+three.js r170 is vendored locally in `vendor/` (with the bloom post-processing addons),
+so no network access is needed at runtime.
+
+## Controls
+
+- **drag** — orbit the sphere · **scroll / pinch** — zoom
+- **click a cell** — toggle it alive/dead (pause first to draw patterns)
+- **space** play/pause · **s / →** single step · **r** reseed
+- Panel: rule presets, speed (1–60 steps/s), seed density, sphere resolution (162–642 cells)
+
+## Rules
+
+Default is **Hex Life `B2/S34`** — the standard Life-equivalent for hexagonal grids,
+where each cell has 6 neighbors (a cell is born with exactly 2 live neighbors and
+survives with 3 or 4). Presets for Classic Life, HighLife, Day & Night, Seeds, Maze,
+and Coral are included; pentagons just apply the same counts to their 5 neighbors.
+
+Alive cells pop outward and glow; color encodes age (aqua → blue → violet).
+The sparkline tracks population over the last ~140 generations.
+
+## Files
+
+- `index.html` — UI panel, styles, import map
+- `main.js` — scene, rendering, simulation, input
+- `geodesic.js` — pure-math Goldberg polyhedron builder (unit-testable in node:
+  `node -e "import('./geodesic.js').then(m => console.log(m.buildGoldbergCells(6).length))"`)
+- `vendor/` — three.js + postprocessing addons (jsdelivr, r170)

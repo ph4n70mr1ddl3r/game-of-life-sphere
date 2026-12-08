@@ -1,0 +1,10 @@
+{
+  "name": "game-of-life-sphere",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons (plus 12 pentagons)",
+  "scripts": {
+    "start": "python3 -m http.server 8000"
+  }
+}

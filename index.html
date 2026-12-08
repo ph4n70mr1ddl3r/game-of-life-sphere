@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HexaSphere — Game of Life on a sphere</title>
+<style>
+  :root { --accent:#6fd8ff; --text:#c9d6ee; --dim:#8494b4; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#04060b;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  canvas { display:block; }
+
+  #boot { position:fixed; inset:0; display:grid; place-items:center; z-index:99;
+    background:#04060b; color:var(--dim); text-align:center; }
+  #boot .btitle { font-size:22px; font-weight:700; letter-spacing:.35em; margin-bottom:10px;
+    background:linear-gradient(90deg,#8affef,#8f7bff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #boot .bsub { font-size:12px; margin-bottom:14px; }
+  #boot .bhint { font-size:11px; opacity:.85; line-height:1.7; }
+  #boot code { background:rgba(255,255,255,.07); padding:2px 6px; border-radius:6px; }
+
+  #panel { position:fixed; top:14px; left:14px; z-index:10; width:272px;
+    max-height:calc(100vh - 28px); overflow:auto;
+    padding:14px 16px 12px; border-radius:14px; color:var(--text); font-size:13px;
+    background:rgba(8,12,20,.68); border:1px solid rgba(130,170,255,.16);
+    backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
+  #panel h1 { margin:0 0 6px; font-size:17px; letter-spacing:.18em; font-weight:800;
+    background:linear-gradient(90deg,#8affef,#8f7bff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #panel .sub { font-size:11px; line-height:1.5; color:var(--dim); margin-bottom:8px; }
+  #panel .stats { font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; margin-bottom:6px; }
+  #panel .stats b { color:var(--accent); font-weight:600; }
+  #spark { display:block; width:100%; height:40px; margin:4px 0 10px;
+    background:rgba(255,255,255,.04); border-radius:8px; }
+  .row { display:flex; gap:6px; margin-bottom:10px; }
+  .row button { flex:1; padding:6px 0; font-size:12px; color:#dfe9ff; cursor:pointer;
+    background:rgba(120,160,255,.10); border:1px solid rgba(130,170,255,.22); border-radius:8px; }
+  .row button:hover { background:rgba(120,160,255,.22); }
+  .row button:active { transform:translateY(1px); }
+  #panel label { display:block; margin:8px 0 2px; font-size:11px; color:var(--dim); }
+  #panel label span { float:right; color:var(--text); font-variant-numeric:tabular-nums; }
+  #panel select, #panel input[type=range] { width:100%; margin-top:4px; }
+  #panel select { background:rgba(255,255,255,.06); color:#dfe9ff;
+    border:1px solid rgba(130,170,255,.18); border-radius:7px; padding:4px 6px; font-size:12px; }
+  #panel select option { background:#0b101c; }
+  #panel input[type=range] { accent-color:var(--accent); height:18px; }
+  .chk { display:flex; align-items:center; gap:8px; margin-top:10px !important; }
+  .chk input { accent-color:var(--accent); }
+  .hint { position:fixed; right:16px; bottom:12px; z-index:10; font-size:11px; color:#5f6f92; }
+  @media (max-width:520px) { #panel { width:calc(100vw - 28px); } .hint { display:none; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <div id="boot">
+    <div>
+      <div class="btitle">HEXASPHERE</div>
+      <div class="bsub">loading renderer…</div>
+      <div class="bhint">If this message stays, serve the folder over HTTP:<br>
+        <code>python3 -m http.server 8000</code> → <code>http://localhost:8000</code></div>
+    </div>
+  </div>
+
+  <div id="panel">
+    <h1>HEXASPHERE</h1>
+    <div class="sub">Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons
+      (plus the 12 pentagons geometry demands).</div>
+    <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
+    <canvas id="spark" width="232" height="40"></canvas>
+    <div class="row">
+      <button id="play">Pause</button>
+      <button id="step">Step</button>
+      <button id="rand">Random</button>
+      <button id="clear">Clear</button>
+    </div>
+    <label>Rule
+      <select id="rule">
+        <option value="B2/S34" selected>Hex Life — B2/S34</option>
+        <option value="B3/S23">Classic Life — B3/S23</option>
+        <option value="B36/S23">HighLife — B36/S23</option>
+        <option value="B3678/S34678">Day &amp; Night — B3678/S34678</option>
+        <option value="B2/S">Seeds — B2/S—</option>
+        <option value="B3/S12345">Maze — B3/S12345</option>
+        <option value="B3/S45678">Coral — B3/S45678</option>
+      </select>
+    </label>
+    <label>Speed <span id="speedval">12/s</span>
+      <input id="speed" type="range" min="1" max="60" value="12">
+    </label>
+    <label>Density <span id="densityval">18%</span>
+      <input id="density" type="range" min="2" max="60" value="18">
+    </label>
+    <label>Resolution
+      <select id="res">
+        <option value="4">coarse — 162 cells</option>
+        <option value="5">fine — 252 cells</option>
+        <option value="6" selected>standard — 362 cells</option>
+        <option value="7">dense — 492 cells</option>
+        <option value="8">very dense — 642 cells</option>
+      </select>
+    </label>
+    <label class="chk"><input id="spin" type="checkbox" checked> auto-rotate</label>
+  </div>
+
+  <div class="hint">drag orbit · scroll zoom · click a cell to toggle · space play/pause · s step · r random</div>
+
+  <script>
+    window.addEventListener('error', function () {
+      var b = document.getElementById('boot');
+      if (b) b.querySelector('.bsub').textContent = 'failed to load — see hint below / check console';
+    });
+  </script>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

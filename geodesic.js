@@ -1,0 +1,108 @@
+// Goldberg polyhedron cell builder — the dual of a class-I geodesic icosahedron.
+// Produces a sphere tiled almost entirely with hexagons, plus exactly 12 pentagons
+// (which Euler's formula demands: V - E + F = 2 forbids an all-hexagon sphere).
+// Pure math, zero dependencies, so it can be unit-tested directly in node.
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/**
+ * @param {number} freq subdivision frequency (>=1). Cell count = 10*freq^2 + 2.
+ * @returns cells: [{ center:[x,y,z], poly:[[x,y,z]...] (ordered ring of corners),
+ *                    r (circumradius), neighbors:[indices], pent:boolean }]
+ * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
+ */
+export function buildGoldbergCells(freq) {
+  if (!(freq >= 1)) throw new Error('freq must be >= 1');
+
+  // --- icosahedron (12 verts, 20 faces), all vertices on the unit sphere ---
+  const t = (1 + Math.sqrt(5)) / 2;
+  const baseV = [
+    [-1,  t, 0], [ 1,  t, 0], [-1, -t, 0], [ 1, -t, 0],
+    [ 0, -1, t], [ 0,  1, t], [ 0, -1, -t], [ 0,  1, -t],
+    [ t,  0, -1], [ t,  0, 1], [-t,  0, -1], [-t,  0, 1],
+  ].map(norm);
+  const baseF = [
+    [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+    [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+    [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+  ];
+
+  // --- subdivide each face into freq^2 small triangles (dedup via string keys) ---
+  const vmap = new Map();
+  const verts = [];
+  // Integer keys: identical points interpolated from different faces can differ in the
+  // last float bits (e.g. a coordinate that is truly 0 computing to +1e-17 vs -1e-17),
+  // so string-rounding is unsafe. Math.round also normalizes -0 -> "0" via String().
+  const addVert = (p) => {
+    p = norm(p);
+    const key = Math.round(p[0] * 1e7) + ',' + Math.round(p[1] * 1e7) + ',' + Math.round(p[2] * 1e7);
+    let i = vmap.get(key);
+    if (i === undefined) { i = verts.length; verts.push(p); vmap.set(key, i); }
+    return i;
+  };
+  const faces = [];
+  const gp = (a, b, c, i, j) => addVert([
+    a[0] + (b[0] - a[0]) * i / freq + (c[0] - a[0]) * j / freq,
+    a[1] + (b[1] - a[1]) * i / freq + (c[1] - a[1]) * j / freq,
+    a[2] + (b[2] - a[2]) * i / freq + (c[2] - a[2]) * j / freq,
+  ]);
+  for (const [A, B, C] of baseF) {
+    const a = baseV[A], b = baseV[B], c = baseV[C];
+    for (let i = 0; i < freq; i++) {
+      for (let j = 0; j < freq - i; j++) {
+        const v00 = gp(a, b, c, i, j), v10 = gp(a, b, c, i + 1, j), v01 = gp(a, b, c, i, j + 1);
+        faces.push([v00, v10, v01]);
+        if (i + j < freq - 1) {
+          const v11 = gp(a, b, c, i + 1, j + 1);
+          faces.push([v10, v11, v01]);
+        }
+      }
+    }
+  }
+
+  // --- adjacency: vertex->vertex (cell neighbors), vertex->incident face centers ---
+  const n = verts.length;
+  const nbr = Array.from({ length: n }, () => new Set());
+  const incident = Array.from({ length: n }, () => []);
+  for (const f of faces) {
+    const center = norm([
+      verts[f[0]][0] + verts[f[1]][0] + verts[f[2]][0],
+      verts[f[0]][1] + verts[f[1]][1] + verts[f[2]][1],
+      verts[f[0]][2] + verts[f[1]][2] + verts[f[2]][2],
+    ]);
+    for (let k = 0; k < 3; k++) {
+      const v = f[k];
+      nbr[v].add(f[(k + 1) % 3]);
+      nbr[v].add(f[(k + 2) % 3]);
+      incident[v].push(center);
+    }
+  }
+
+  // --- dual: each geodesic vertex becomes a cell; its corners are the
+  //     incident face centers, sorted in ring order around the vertex normal ---
+  const cells = [];
+  for (let v = 0; v < n; v++) {
+    const nv = verts[v];
+    const up = Math.abs(nv[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let u = sub(up, [nv[0] * dot(up, nv), nv[1] * dot(up, nv), nv[2] * dot(up, nv)]);
+    u = norm(u);
+    const w = cross(nv, u);
+    const poly = incident[v]
+      .map((c) => ({ c, a: Math.atan2(dot(c, w), dot(c, u)) }))
+      .sort((p, q) => p.a - q.a)
+      .map((o) => o.c);
+    const center = norm(poly.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]));
+    const r = poly.reduce((s, p) => s + dist(p, center), 0) / poly.length;
+    cells.push({ center, poly, r, neighbors: [...nbr[v]], pent: nbr[v].size === 5 });
+  }
+  return cells;
+}

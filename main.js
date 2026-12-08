@@ -1,0 +1,378 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { buildGoldbergCells } from './geodesic.js';
+
+document.getElementById('boot')?.remove();
+
+const $ = (id) => document.getElementById(id);
+const genEl = $('gen'), popEl = $('pop');
+
+// ---------------- renderer / scene / camera ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060b);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
+
+scene.add(new THREE.AmbientLight(0x93a7c8, 0.55));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.7);
+keyLight.position.set(3, 4, 5);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x5f7cff, 0.6);
+fillLight.position.set(-4, -2, -3);
+scene.add(fillLight);
+
+{ // starfield backdrop
+  const n = 900, pos = new Float32Array(n * 3), v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    v.randomDirection().multiplyScalar(30 + Math.random() * 25);
+    pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0x647ea8, size: 0.1, transparent: true, opacity: 0.7, depthWrite: false,
+  })));
+}
+
+const group = new THREE.Group(); // holds the sphere; auto-rotate spins this
+scene.add(group);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.55, 0.5));
+composer.addPass(new OutputPass());
+
+// ---------------- simulation state ----------------
+let cells = [], N = 0;
+let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
+let hexIds = [], pentIds = [];
+let alive = new Uint8Array(0), age = new Uint16Array(0);
+let gen = 0, pop = 0, history = [];
+let playing = true, stepsPerSec = 12, density = 0.18;
+
+function parseRule(s) {
+  const m = /^B([0-8]*)\/S([0-8]*)$/.exec(s);
+  if (!m) throw new Error('bad rule: ' + s);
+  return { B: new Set([...m[1]].map(Number)), S: new Set([...m[2]].map(Number)) };
+}
+let rule = parseRule($('rule').value);
+
+// one hexagonal/pentagonal prism, base at z=0, height 1 (scaled per instance)
+function prismGeometry(sides) {
+  const sh = new THREE.Shape();
+  for (let k = 0; k < sides; k++) {
+    const a = (k / sides) * Math.PI * 2;
+    const x = Math.cos(a), y = Math.sin(a);
+    k === 0 ? sh.moveTo(x, y) : sh.lineTo(x, y);
+  }
+  sh.closePath();
+  return new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false });
+}
+
+function buildWorld(freq) {
+  for (const o of [hexMesh, pentMesh, linesObj, occluder]) {
+    if (o) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  }
+
+  const raw = buildGoldbergCells(freq);
+  cells = raw.map((c) => ({
+    index: 0,
+    n: new THREE.Vector3(...c.center),          // outward normal / cell center
+    poly: c.poly.map((p) => new THREE.Vector3(...p)),
+    r: c.r,                                     // circumradius on the unit sphere
+    neighbors: c.neighbors,
+    pent: c.pent,
+    h: 0.02,                                    // current prism height (animated)
+  }));
+  N = cells.length;
+  alive = new Uint8Array(N);
+  age = new Uint16Array(N);
+  gen = 0; pop = 0; history = [];
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.55, metalness: 0.12, flatShading: true, side: THREE.DoubleSide,
+  });
+  const hexIdx = [], pentIdx = [];
+  cells.forEach((c, i) => (c.pent ? pentIdx : hexIdx).push(i));
+  hexIds = hexIdx; pentIds = pentIdx;
+
+  hexMesh = new THREE.InstancedMesh(prismGeometry(6), mat, hexIdx.length);
+  pentMesh = new THREE.InstancedMesh(prismGeometry(5), mat, pentIdx.length);
+  hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
+  cells.forEach((c, i) => {
+    c.mesh = c.pent ? pentMesh : hexMesh;
+    c.local = (c.pent ? pentIdx : hexIdx).indexOf(i);
+  });
+  const white = new THREE.Color(0xffffff);
+  hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
+  pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
+  group.add(hexMesh, pentMesh);
+
+  // dark inner sphere so you can't see through the gaps
+  occluder = new THREE.Mesh(
+    new THREE.SphereGeometry(0.96, 48, 32),
+    new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 1, metalness: 0 }),
+  );
+  group.add(occluder);
+
+  // faint cell borders in the seams
+  const lp = [];
+  for (const c of cells) {
+    const P = c.poly;
+    for (let k = 0; k < P.length; k++) {
+      const a = P[k], b = P[(k + 1) % P.length];
+      lp.push(a.x * 1.004, a.y * 1.004, a.z * 1.004, b.x * 1.004, b.y * 1.004, b.z * 1.004);
+    }
+  }
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+  linesObj = new THREE.LineSegments(lg,
+    new THREE.LineBasicMaterial({ color: 0x3d4c6e, transparent: true, opacity: 0.5 }));
+  group.add(linesObj);
+
+  $('cellcount').textContent = `${N} cells · ${pentIdx.length} pentagons`;
+  randomize();
+  updateInstances(1); // snap initial placement
+}
+
+function randomize() {
+  for (let i = 0; i < N; i++) {
+    const a = Math.random() < density ? 1 : 0;
+    alive[i] = a; age[i] = a;
+  }
+  gen = 0; history = [];
+  recount(); drawSpark();
+}
+
+function clearWorld() {
+  alive.fill(0); age.fill(0);
+  gen = 0; history = [];
+  recount(); drawSpark();
+}
+
+function recount() {
+  pop = 0;
+  for (let i = 0; i < N; i++) pop += alive[i];
+}
+
+function step() {
+  const next = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const nb = cells[i].neighbors;
+    let cnt = 0;
+    for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
+    next[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
+  }
+  for (let i = 0; i < N; i++) {
+    if (next[i]) age[i] = alive[i] ? age[i] + 1 : 1;
+    else age[i] = 0;
+  }
+  alive = next;
+  gen++;
+  recount();
+  history.push(pop);
+  if (history.length > 140) history.shift();
+  drawSpark();
+}
+
+// ---------------- per-instance visuals ----------------
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
+const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
+const C_DEAD = new THREE.Color(0x18202e);
+const C_NEW  = new THREE.Color(0xa6fff4);
+const C_MID  = new THREE.Color(0x6f9dff);
+const C_OLD  = new THREE.Color(0x6a3ee8);
+
+function updateInstances(dt) {
+  const k = Math.min(1, dt * 10);
+  for (let i = 0; i < N; i++) {
+    const c = cells[i];
+    const target = alive[i] ? 0.10 + 0.06 * Math.exp(-age[i] * 0.3) : 0.02;
+    c.h += (target - c.h) * k;
+
+    _q.setFromUnitVectors(Z_AXIS, c.n);
+    _p.copy(c.n).multiplyScalar(0.995);
+    const s = c.r * 0.92; // shrink slightly for seams
+    _s.set(s, s, c.h);
+    _m.compose(_p, _q, _s);
+
+    if (alive[i]) {
+      const a = age[i];
+      _c.copy(C_NEW);
+      if (a > 1) _c.lerp(C_MID, Math.min(1, (a - 1) / 5));
+      if (a > 6) _c.lerp(C_OLD, Math.min(1, (a - 6) / 16));
+    } else {
+      _c.copy(C_DEAD);
+    }
+
+    c.mesh.setMatrixAt(c.local, _m);
+    c.mesh.setColorAt(c.local, _c);
+  }
+  for (const mesh of [hexMesh, pentMesh]) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+// ---------------- population sparkline ----------------
+const spark = $('spark');
+const sctx = spark.getContext('2d');
+function drawSpark() {
+  const w = spark.width, h = spark.height;
+  sctx.clearRect(0, 0, w, h);
+  if (history.length < 2) return;
+  const max = Math.max(20, ...history);
+  sctx.beginPath();
+  history.forEach((p, i) => {
+    const x = 2 + (i / (history.length - 1)) * (w - 4);
+    const y = h - 3 - (p / max) * (h - 8);
+    i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
+  });
+  sctx.strokeStyle = '#6fd8ff';
+  sctx.lineWidth = 1.5;
+  sctx.stroke();
+  sctx.lineTo(w - 2, h);
+  sctx.lineTo(2, h);
+  sctx.closePath();
+  sctx.fillStyle = 'rgba(111,216,255,0.12)';
+  sctx.fill();
+}
+
+// ---------------- orbit controls (custom, no addons) ----------------
+let theta = 0.9, phi = 1.05, dist = 3.0;
+const pointers = new Map();
+let downX = 0, downY = 0, dragged = false, pinchD = 0;
+const el = renderer.domElement;
+el.style.touchAction = 'none';
+
+const pinchDist = () => {
+  const v = [...pointers.values()];
+  return Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+};
+
+el.addEventListener('pointerdown', (e) => {
+  el.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) { downX = e.clientX; downY = e.clientY; dragged = false; }
+  else if (pointers.size === 2) { pinchD = pinchDist(); dragged = true; }
+});
+el.addEventListener('pointermove', (e) => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (pointers.size === 1) {
+    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 6) dragged = true;
+    theta -= dx * 0.005;
+    phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
+  } else if (pointers.size === 2) {
+    const d = pinchDist();
+    if (d > 0 && pinchD > 0) dist = Math.max(1.6, Math.min(8, dist * pinchD / d));
+    pinchD = d;
+  }
+});
+const endPointer = (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0 && !dragged) paintAt(e);
+};
+el.addEventListener('pointerup', endPointer);
+el.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
+el.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  dist = Math.max(1.6, Math.min(8, dist * Math.exp(e.deltaY * 0.0012)));
+}, { passive: false });
+
+function updateCamera() {
+  const sp = Math.sin(phi);
+  camera.position.set(dist * sp * Math.sin(theta), dist * Math.cos(phi), dist * sp * Math.cos(theta));
+  camera.lookAt(0, 0, 0);
+}
+
+// ---------------- click-to-paint cells ----------------
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function paintAt(e) {
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = raycaster.intersectObjects([hexMesh, pentMesh])[0];
+  if (!hit) return;
+  const cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
+  alive[cellIndex] ^= 1;
+  age[cellIndex] = alive[cellIndex] ? 1 : 0;
+  recount();
+}
+
+// ---------------- UI wiring ----------------
+$('play').onclick = () => {
+  playing = !playing;
+  $('play').textContent = playing ? 'Pause' : 'Play';
+};
+$('step').onclick = () => step();
+$('rand').onclick = () => randomize();
+$('clear').onclick = () => clearWorld();
+$('rule').onchange = (e) => { rule = parseRule(e.target.value); };
+$('speed').oninput = (e) => {
+  stepsPerSec = +e.target.value;
+  $('speedval').textContent = stepsPerSec + '/s';
+};
+$('density').oninput = (e) => {
+  density = +e.target.value / 100;
+  $('densityval').textContent = e.target.value + '%';
+};
+$('res').onchange = (e) => buildWorld(+e.target.value);
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+  else if (e.key === 'ArrowRight' || e.key === 's') step();
+  else if (e.key === 'r') randomize();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+});
+
+// ---------------- main loop ----------------
+let lastGen = -1, lastPop = -1;
+function updateHud() {
+  if (gen !== lastGen) { genEl.textContent = gen; lastGen = gen; }
+  if (pop !== lastPop) { popEl.textContent = pop; lastPop = pop; }
+}
+
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  if (playing) {
+    acc += dt * stepsPerSec;
+    let guard = 0;
+    while (acc >= 1 && guard < 8) { step(); acc -= 1; guard++; }
+    if (acc >= 1) acc = 0; // don't spiral if tab was backgrounded
+  }
+
+  if ($('spin').checked && pointers.size === 0) group.rotation.y += dt * 0.18;
+
+  updateInstances(dt);
+  updateCamera();
+  composer.render();
+  updateHud();
+  requestAnimationFrame(frame);
+}
+
+buildWorld(6); // 362 cells by default
+requestAnimationFrame(frame);
