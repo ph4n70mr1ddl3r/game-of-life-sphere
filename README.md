@@ -12,6 +12,7 @@ so every cell is edge-adjacent to exactly 6 others — or 5 if it's a pentagon.
 ES modules need to be served over HTTP (any static server works):
 
 ```sh
+npm test          # structural checks on the generated polyhedron (node --test)
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
@@ -42,6 +43,6 @@ The sparkline tracks population over the last ~140 generations.
 
 - `index.html` — UI panel, styles, import map
 - `main.js` — scene, rendering, simulation, input
-- `geodesic.js` — pure-math Goldberg polyhedron builder (unit-testable in node:
-  `node -e "import('./geodesic.js').then(m => console.log(m.buildGoldbergCells(6).length))"`)
+- `geodesic.js` — pure-math Goldberg polyhedron builder
+- `test.mjs` — node test-suite for the builder (topology, adjacency, ring simplicity)
 - `vendor/` — three.js + postprocessing addons (jsdelivr, r170)

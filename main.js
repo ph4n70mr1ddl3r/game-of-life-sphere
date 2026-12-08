@@ -55,7 +55,7 @@ composer.addPass(new OutputPass());
 let cells = [], N = 0;
 let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
-let alive = new Uint8Array(0), age = new Uint16Array(0);
+let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
 let gen = 0, pop = 0, history = [];
 let playing = true, stepsPerSec = 12, density = 0.18;
 
@@ -96,6 +96,7 @@ function buildWorld(freq) {
   N = cells.length;
   alive = new Uint8Array(N);
   age = new Uint16Array(N);
+  scratch = new Uint8Array(N);
   gen = 0; pop = 0; history = [];
 
   const mat = new THREE.MeshStandardMaterial({
@@ -165,18 +166,17 @@ function recount() {
 }
 
 function step() {
-  const next = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const nb = cells[i].neighbors;
     let cnt = 0;
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
-    next[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
+    scratch[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
   }
   for (let i = 0; i < N; i++) {
-    if (next[i]) age[i] = alive[i] ? age[i] + 1 : 1;
+    if (scratch[i]) age[i] = alive[i] ? age[i] + 1 : 1;
     else age[i] = 0;
   }
-  alive = next;
+  alive.set(scratch);
   gen++;
   recount();
   history.push(pop);
@@ -227,6 +227,14 @@ function updateInstances(dt) {
 // ---------------- population sparkline ----------------
 const spark = $('spark');
 const sctx = spark.getContext('2d');
+// size the backing store to the CSS box × devicePixelRatio so the line stays crisp
+function sizeSpark() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(spark.clientWidth * dpr));
+  const h = Math.max(1, Math.round(spark.clientHeight * dpr));
+  if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; }
+  drawSpark();
+}
 function drawSpark() {
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
@@ -239,7 +247,7 @@ function drawSpark() {
     i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
   });
   sctx.strokeStyle = '#6fd8ff';
-  sctx.lineWidth = 1.5;
+  sctx.lineWidth = 1.5 * (spark.width / (spark.clientWidth || spark.width));
   sctx.stroke();
   sctx.lineTo(w - 2, h);
   sctx.lineTo(2, h);
@@ -305,8 +313,11 @@ const ndc = new THREE.Vector2();
 function paintAt(e) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects([hexMesh, pentMesh])[0];
-  if (!hit) return;
+  // include the inner occluder: a click that lands in a seam between cells must
+  // not fall through and toggle a back-facing cell on the far side of the sphere
+  // (prisms are DoubleSide, so their inner faces are raycastable).
+  const hit = raycaster.intersectObjects([hexMesh, pentMesh, occluder])[0];
+  if (!hit || hit.object === occluder) return;
   const cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
@@ -344,6 +355,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
+  sizeSpark();
 });
 
 // ---------------- main loop ----------------
@@ -374,5 +386,6 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+sizeSpark();
 buildWorld(6); // 362 cells by default
 requestAnimationFrame(frame);
