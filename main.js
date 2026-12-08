@@ -58,6 +58,10 @@ let hexIds = [], pentIds = [];
 let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
 let gen = 0, pop = 0, history = [];
 let playing = true, stepsPerSec = 12, density = 0.18;
+// instance matrices/colors only depend on (alive, age), not on the camera, so
+// they only need rewriting when simulation state actually changes — auto-rotate
+// spins the group, which leaves per-instance data untouched
+let instancesDirty = true;
 
 function parseRule(s) {
   const m = /^B([0-8]*)\/S([0-8]*)$/.exec(s);
@@ -79,7 +83,12 @@ function prismGeometry(sides) {
 }
 
 function buildWorld(freq) {
-  for (const o of [hexMesh, pentMesh, linesObj, occluder]) {
+  // hexMesh and pentMesh share one material — dispose it exactly once
+  for (const o of [hexMesh, pentMesh]) {
+    if (o) { group.remove(o); o.geometry.dispose(); }
+  }
+  if (hexMesh) hexMesh.material.dispose();
+  for (const o of [linesObj, occluder]) {
     if (o) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
   }
 
@@ -107,13 +116,12 @@ function buildWorld(freq) {
 
   hexMesh = new THREE.InstancedMesh(prismGeometry(6), mat, hexIdx.length);
   pentMesh = new THREE.InstancedMesh(prismGeometry(5), mat, pentIdx.length);
-  hexMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);  // matrices rewrite every frame
+  hexMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);  // rewritten on every state change
   pentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
-  cells.forEach((c, i) => {
-    c.mesh = c.pent ? pentMesh : hexMesh;
-    c.local = (c.pent ? pentIdx : hexIdx).indexOf(i);
-  });
+  // direct index assignment (an indexOf per cell would be O(N²) at high resolution)
+  hexIdx.forEach((ci, k) => { cells[ci].mesh = hexMesh; cells[ci].local = k; });
+  pentIdx.forEach((ci, k) => { cells[ci].mesh = pentMesh; cells[ci].local = k; });
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
@@ -142,8 +150,9 @@ function buildWorld(freq) {
   group.add(linesObj);
 
   $('cellcount').textContent = `${N} cells · ${pentIdx.length} pentagons`;
-  randomize();
-  updateInstances(); // snap initial placement
+  randomize(); // also marks instancesDirty
+  updateInstances(); // snap initial placement before the first frame
+  instancesDirty = false;
 }
 
 function randomize() {
@@ -152,12 +161,14 @@ function randomize() {
     alive[i] = a; age[i] = a;
   }
   gen = 0; history = [];
+  instancesDirty = true;
   recount(); drawSpark();
 }
 
 function clearWorld() {
   alive.fill(0); age.fill(0);
   gen = 0; history = [];
+  instancesDirty = true;
   recount(); drawSpark();
 }
 
@@ -181,6 +192,7 @@ function step() {
   }
   alive.set(scratch);
   gen++;
+  instancesDirty = true;
   recount();
   history.push(pop);
   if (history.length > 140) history.shift();
@@ -323,6 +335,7 @@ function paintAt(e) {
   const cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
+  instancesDirty = true;
   recount();
 }
 
@@ -353,6 +366,9 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
+  const dpr = Math.min(devicePixelRatio, 2); // e.g. window moved to another monitor
+  renderer.setPixelRatio(dpr);
+  composer.setPixelRatio(dpr);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -381,7 +397,7 @@ function frame(now) {
 
   if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
 
-  updateInstances();
+  if (instancesDirty) { updateInstances(); instancesDirty = false; }
   updateCamera();
   composer.render();
   updateHud();

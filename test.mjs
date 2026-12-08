@@ -3,6 +3,8 @@
 //   · cell count is exactly 10·freq² + 2
 //   · exactly 12 pentagons, everything else hexagonal
 //   · adjacency is symmetric, self-free, unique, in-range, and matches polygon size
+//   · adjacent cell centers lie within the sum of their circumradii (geometric, not just
+//     topological, adjacency)
 //   · for freq >= 2, no two pentagons are edge-adjacent
 //   · every cell ring is a simple (non-self-intersecting) polygon on the sphere
 //   · centers and ring corners lie on the unit sphere
@@ -93,12 +95,19 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
     assert.equal(nbrSet.size, (6 * N - 12) / 2);
 
     // geometry: centers and ring corners on the unit sphere, neighbors unique,
-    // rings are simple polygons
+    // rings are simple polygons, adjacent centers actually close together
     for (const c of cells) {
       assert.equal(new Set(c.neighbors).size, c.neighbors.length, 'duplicate neighbor');
       assert.ok(Math.abs(Math.hypot(...c.center) - 1) < 1e-9);
       assert.ok(c.r > 0);
       assert.ok(isSimpleRing(c.poly, c.center), 'cell ring is not a simple polygon');
+      for (const j of c.neighbors) {
+        // topologically adjacent cells share two ring corners, so their centers
+        // must lie within each other's reach — catches geometry that is
+        // topologically valid but spatially corrupt
+        assert.ok(dist(c.center, cells[j].center) < c.r + cells[j].r,
+          'adjacent cell centers farther than the sum of their radii');
+      }
       for (const p of c.poly) {
         assert.ok(Math.abs(Math.hypot(...p) - 1) < 1e-9, 'ring corner off the unit sphere');
         assert.ok(Math.abs(dist(p, c.center) - c.r) < c.r * 0.35);
