@@ -2,9 +2,11 @@
 // Verifies the structural invariants of the Goldberg polyhedron builder:
 //   · cell count is exactly 10·freq² + 2
 //   · exactly 12 pentagons, everything else hexagonal
-//   · adjacency is symmetric, self-free, in-range, and matches polygon size
+//   · adjacency is symmetric, self-free, unique, in-range, and matches polygon size
+//   · for freq >= 2, no two pentagons are edge-adjacent
 //   · every cell ring is a simple (non-self-intersecting) polygon on the sphere
-//   · centers lie on the unit sphere
+//   · centers and ring corners lie on the unit sphere
+//   · non-integer / invalid frequencies are rejected
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGoldbergCells } from './geodesic.js';
@@ -49,7 +51,22 @@ test('throws on invalid frequency', () => {
   assert.throws(() => buildGoldbergCells(0), /freq/);
   assert.throws(() => buildGoldbergCells(-2), /freq/);
   assert.throws(() => buildGoldbergCells(NaN), /freq/);
+  assert.throws(() => buildGoldbergCells(2.5), /freq/);
+  assert.throws(() => buildGoldbergCells('6'), /freq/);
 });
+
+// pentagon centers are the original icosahedron vertices; for freq >= 2 the
+// subdivision puts at least one interior vertex on every original edge, so no
+// two of them can ever be edge-adjacent
+for (const freq of [2, 3, 5, 8]) {
+  test(`freq ${freq}: pentagons are isolated from each other`, () => {
+    const cells = buildGoldbergCells(freq);
+    for (const c of cells) {
+      if (!c.pent) continue;
+      assert.ok(c.neighbors.every((j) => !cells[j].pent), 'two pentagons are adjacent');
+    }
+  });
+}
 
 for (const freq of [1, 2, 3, 4, 5, 6, 7, 8]) {
   test(`freq ${freq}: topology invariants`, () => {
@@ -75,12 +92,17 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8]) {
     // every edge shared by exactly 2 cells: |V|·6 - 12 = 2·|E|
     assert.equal(nbrSet.size, (6 * N - 12) / 2);
 
-    // geometry: centers on the unit sphere, rings are simple polygons
+    // geometry: centers and ring corners on the unit sphere, neighbors unique,
+    // rings are simple polygons
     for (const c of cells) {
+      assert.equal(new Set(c.neighbors).size, c.neighbors.length, 'duplicate neighbor');
       assert.ok(Math.abs(Math.hypot(...c.center) - 1) < 1e-9);
       assert.ok(c.r > 0);
       assert.ok(isSimpleRing(c.poly, c.center), 'cell ring is not a simple polygon');
-      for (const p of c.poly) assert.ok(Math.abs(dist(p, c.center) - c.r) < c.r * 0.35);
+      for (const p of c.poly) {
+        assert.ok(Math.abs(Math.hypot(...p) - 1) < 1e-9, 'ring corner off the unit sphere');
+        assert.ok(Math.abs(dist(p, c.center) - c.r) < c.r * 0.35);
+      }
     }
   });
 }

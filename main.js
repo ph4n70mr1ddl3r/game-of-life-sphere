@@ -8,7 +8,7 @@ import { buildGoldbergCells } from './geodesic.js';
 document.getElementById('boot')?.remove();
 
 const $ = (id) => document.getElementById(id);
-const genEl = $('gen'), popEl = $('pop');
+const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin');
 
 // ---------------- renderer / scene / camera ----------------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -108,6 +108,8 @@ function buildWorld(freq) {
 
   hexMesh = new THREE.InstancedMesh(prismGeometry(6), mat, hexIdx.length);
   pentMesh = new THREE.InstancedMesh(prismGeometry(5), mat, pentIdx.length);
+  hexMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);  // matrices rewrite every frame
+  pentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
   cells.forEach((c, i) => {
     c.mesh = c.pent ? pentMesh : hexMesh;
@@ -173,7 +175,9 @@ function step() {
     scratch[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
   }
   for (let i = 0; i < N; i++) {
-    if (scratch[i]) age[i] = alive[i] ? age[i] + 1 : 1;
+    // clamp before the Uint16Array wraps: a wrapped age would render an ancient
+    // cell as a newborn (age 0 reads as the brightest aqua)
+    if (scratch[i]) age[i] = Math.min(age[i] + 1, 0xffff);
     else age[i] = 0;
   }
   alive.set(scratch);
@@ -377,7 +381,7 @@ function frame(now) {
     if (acc >= 1) acc = 0; // don't spiral if tab was backgrounded
   }
 
-  if ($('spin').checked && pointers.size === 0) group.rotation.y += dt * 0.18;
+  if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
 
   updateInstances(dt);
   updateCamera();

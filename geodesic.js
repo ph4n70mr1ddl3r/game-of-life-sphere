@@ -20,7 +20,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
  * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
  */
 export function buildGoldbergCells(freq) {
-  if (!(freq >= 1)) throw new Error('freq must be >= 1');
+  // non-integer freq would silently corrupt the subdivision loops, so reject it
+  if (!(Number.isInteger(freq) && freq >= 1)) throw new Error('freq must be an integer >= 1');
 
   // --- icosahedron (12 verts, 20 faces), all vertices on the unit sphere ---
   const t = (1 + Math.sqrt(5)) / 2;
