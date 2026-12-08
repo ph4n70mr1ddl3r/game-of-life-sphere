@@ -27,7 +27,7 @@ so no network access is needed at runtime.
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
 - **click a cell** — toggle it alive/dead (pause first to draw patterns)
 - **space** play/pause · **s / →** single step · **r** reseed
-- Panel: rule presets, speed (1–60 steps/s), seed density, sphere resolution (162–642 cells)
+- Panel: rule presets, speed (1–60 steps/s), seed density, sphere resolution (162–4002 cells)
 
 ## Rules
 
@@ -36,7 +36,8 @@ where each cell has 6 neighbors (a cell is born with exactly 2 live neighbors an
 survives with 3 or 4). Presets for Classic Life, HighLife, Day & Night, Seeds, Maze,
 and Coral are included; pentagons just apply the same counts to their 5 neighbors.
 
-Alive cells pop outward and glow; color encodes age (aqua → blue → violet).
+Alive cells glow; color encodes age (aqua → blue → violet); the surface stays perfectly
+smooth — liveness is color-only, no cells pop out.
 The sparkline tracks population over the last ~140 generations.
 
 ## Files

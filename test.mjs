@@ -68,7 +68,7 @@ for (const freq of [2, 3, 5, 8]) {
   });
 }
 
-for (const freq of [1, 2, 3, 4, 5, 6, 7, 8]) {
+for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
   test(`freq ${freq}: topology invariants`, () => {
     const cells = buildGoldbergCells(freq);
     const N = cells.length;

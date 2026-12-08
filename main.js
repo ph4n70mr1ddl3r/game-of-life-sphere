@@ -91,7 +91,6 @@ function buildWorld(freq) {
     r: c.r,                                     // circumradius on the unit sphere
     neighbors: c.neighbors,
     pent: c.pent,
-    h: 0.02,                                    // current prism height (animated)
   }));
   N = cells.length;
   alive = new Uint8Array(N);
@@ -144,7 +143,7 @@ function buildWorld(freq) {
 
   $('cellcount').textContent = `${N} cells · ${pentIdx.length} pentagons`;
   randomize();
-  updateInstances(1); // snap initial placement
+  updateInstances(); // snap initial placement
 }
 
 function randomize() {
@@ -189,6 +188,8 @@ function step() {
 }
 
 // ---------------- per-instance visuals ----------------
+// cells stay perfectly flush with the sphere; liveness is conveyed by color alone
+const CELL_H = 0.02;
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
@@ -197,17 +198,14 @@ const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
 const C_OLD  = new THREE.Color(0x6a3ee8);
 
-function updateInstances(dt) {
-  const k = Math.min(1, dt * 10);
+function updateInstances() {
   for (let i = 0; i < N; i++) {
     const c = cells[i];
-    const target = alive[i] ? 0.10 + 0.06 * Math.exp(-age[i] * 0.3) : 0.02;
-    c.h += (target - c.h) * k;
 
     _q.setFromUnitVectors(Z_AXIS, c.n);
     _p.copy(c.n).multiplyScalar(0.995);
     const s = c.r * 0.92; // shrink slightly for seams
-    _s.set(s, s, c.h);
+    _s.set(s, s, CELL_H);
     _m.compose(_p, _q, _s);
 
     if (alive[i]) {
@@ -383,7 +381,7 @@ function frame(now) {
 
   if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
 
-  updateInstances(dt);
+  updateInstances();
   updateCamera();
   composer.render();
   updateHud();
