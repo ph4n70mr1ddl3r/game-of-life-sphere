@@ -14,6 +14,12 @@ import assert from 'node:assert/strict';
 import { buildGoldbergCells } from './geodesic.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
 
 /** Is the ring (projected to the tangent plane at the cell center) a simple polygon? */
 function isSimpleRing(poly, center) {
@@ -113,5 +119,56 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
         assert.ok(Math.abs(dist(p, c.center) - c.r) < c.r * 0.35);
       }
     }
+
+    // manifold: every ring corner is shared by exactly 3 cells (dual face centers)
+    const cornerUse = new Map();
+    for (const c of cells)
+      for (const p of c.poly) {
+        const k = p.map((x) => Math.round(x * 1e9)).join(',');
+        cornerUse.set(k, (cornerUse.get(k) || 0) + 1);
+      }
+    for (const [k, uses] of cornerUse) assert.equal(uses, 3, `corner ${k} shared by ${uses} cells`);
+
+    // every edge turns counter-clockwise around the outward normal
+    for (let i = 0; i < N; i++) {
+      const P = cells[i].poly, n = P.length;
+      for (let k = 0; k < n; k++) {
+        const a = P[k], b = P[(k + 1) % n];
+        assert.ok(dot(cross(a, b), cells[i].center) > 0, `ring ${i} is wound clockwise`);
+      }
+    }
+
+    // the neighbor list must be exactly the ring-derived edge relation: two cells
+    // are adjacent iff their rings share two corners, and adjacent cells share
+    // exactly one edge (all-pairs is O(N^2), so only the cheap sizes run it)
+    const sameCorner = (a, b) => dist(a, b) < 1e-9;
+    if (N <= 252) {
+      for (let i = 0; i < N; i++) {
+        const P = cells[i].poly, n = P.length;
+        for (let j = i + 1; j < N; j++) {
+          const Q = cells[j].poly;
+          const idxP = P.map((p, k) => (Q.some((q) => sameCorner(p, q)) ? k : -1)).filter((k) => k >= 0);
+          const adjacent = idxP.length === 2 &&
+            ((idxP[1] - idxP[0] + n) % n === 1 || (idxP[0] - idxP[1] + n) % n === 1);
+          assert.equal(adjacent, cells[i].neighbors.includes(j),
+            `neighbor list disagrees with ring geometry for ${i},${j}`);
+        }
+      }
+    } else {
+      for (let i = 0; i < N; i++)
+        for (const j of cells[i].neighbors)
+          if (j > i) {
+            const shared = cells[i].poly.filter((p) => cells[j].poly.some((q) => sameCorner(p, q))).length;
+            assert.equal(shared, 2, `edge cells ${i},${j} share ${shared} corners`);
+          }
+    }
+
+    // drawn polygons (scale 0.92, inscribed radius r) must not overlap along any edge
+    const inradius = (c) => 0.92 * c.r * Math.cos(Math.PI / c.poly.length);
+    for (let i = 0; i < N; i++)
+      for (const j of cells[i].neighbors)
+        if (j > i)
+          assert.ok(dist(cells[i].center, cells[j].center) > inradius(cells[i]) + inradius(cells[j]),
+            `drawn cells ${i},${j} overlap`);
   });
 }

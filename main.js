@@ -94,7 +94,6 @@ function buildWorld(freq) {
 
   const raw = buildGoldbergCells(freq);
   cells = raw.map((c) => ({
-    index: 0,
     n: new THREE.Vector3(...c.center),          // outward normal / cell center
     poly: c.poly.map((p) => new THREE.Vector3(...p)),
     r: c.r,                                     // circumradius on the unit sphere
