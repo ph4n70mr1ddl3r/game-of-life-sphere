@@ -103,7 +103,42 @@ export function buildGoldbergCells(freq) {
       .map((o) => o.c);
     const center = norm(poly.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]));
     const r = poly.reduce((s, p) => s + dist(p, center), 0) / poly.length;
-    cells.push({ center, poly, r, neighbors: [...nbr[v]], pent: nbr[v].size === 5 });
+
+    // --- flat (tangent-plane) placement, aligned with the ring ---
+    // Gnomonic projection: a great-circle edge maps to a straight line, so the
+    // spherical cell becomes a straight-sided polygon in (u, w) and planar
+    // containment is exact. u points at ring corner 0 and the polygon is drawn
+    // with corner k at angle k·2π/n from u, so it is rotated to match the cell.
+    const u0 = norm(sub(poly[0], center.map((x) => x * dot(poly[0], center))));
+    const w0 = cross(center, u0);
+    const ring = poly.map((p) => { const k = 1 / dot(p, center); return [dot(p, u0) * k, dot(p, w0) * k]; });
+    const radiusAt = (theta) => {
+      const dx = Math.cos(theta), dy = Math.sin(theta);
+      let best = Infinity;
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k], b = ring[(k + 1) % ring.length];
+        const ex = b[0] - a[0], ey = b[1] - a[1];
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = (a[0] * ey - a[1] * ex) / den;
+        const s = (a[0] * dy - a[1] * dx) / den;
+        if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+      }
+      return best;
+    };
+    // largest regular ring-aligned polygon that stays inside the cell: its
+    // corners and edge midpoints are the extreme points
+    let fit = Infinity;
+    for (let k = 0; k < ring.length; k++) {
+      const th = (k / ring.length) * 2 * Math.PI;
+      fit = Math.min(fit, radiusAt(th), radiusAt(th + Math.PI / ring.length) / Math.cos(Math.PI / ring.length));
+    }
+    const scale = Math.min(r * 0.92, fit * 0.96);
+
+    cells.push({
+      center, poly, r, neighbors: [...nbr[v]], pent: nbr[v].size === 5,
+      frame: { u: u0, w: w0 }, radius: scale,
+    });
   }
   return cells;
 }

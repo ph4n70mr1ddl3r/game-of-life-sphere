@@ -97,6 +97,11 @@ function buildWorld(freq) {
     n: new THREE.Vector3(...c.center),          // outward normal / cell center
     poly: c.poly.map((p) => new THREE.Vector3(...p)),
     r: c.r,                                     // circumradius on the unit sphere
+    // ring-aligned tangent frame (u at ring corner 0, w = n × u) and the
+    // fitted drawn radius that keeps the flat cell inside the true cell
+    u: new THREE.Vector3(...c.frame.u),
+    w: new THREE.Vector3(...c.frame.w),
+    radius: c.radius,
     neighbors: c.neighbors,
     pent: c.pent,
   }));
@@ -202,8 +207,7 @@ function step() {
 // ---------------- per-instance visuals ----------------
 // cells are flat polygons lying directly on the sphere; liveness is conveyed
 // by brightness alone (dark dead → bright aqua newborn → violet elder)
-const Z_AXIS = new THREE.Vector3(0, 0, 1);
-const _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
+const _m = new THREE.Matrix4(), _r = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const C_DEAD = new THREE.Color(0x18202e);
 const C_NEW  = new THREE.Color(0xa6fff4);
@@ -214,11 +218,13 @@ function updateInstances() {
   for (let i = 0; i < N; i++) {
     const c = cells[i];
 
-    _q.setFromUnitVectors(Z_AXIS, c.n);
+    // columns u, w, n: the flat polygon's XY plane lands on the tangent plane
+    // with its corner 0 pointing at ring corner 0, matching the true cell
+    _r.makeBasis(c.u, c.w, c.n);
     _p.copy(c.n); // flat on the sphere, no height
-    const s = c.r * 0.92; // shrink slightly for seams
+    const s = c.radius;
     _s.set(s, s, 1);
-    _m.compose(_p, _q, _s);
+    _m.compose(_p, _q.setFromRotationMatrix(_r), _s);
 
     if (alive[i]) {
       const a = age[i];

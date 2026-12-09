@@ -8,6 +8,7 @@
 //   · for freq >= 2, no two pentagons are edge-adjacent
 //   · every cell ring is a simple (non-self-intersecting) polygon on the sphere
 //   · centers and ring corners lie on the unit sphere
+//   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -163,12 +164,39 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
           }
     }
 
-    // drawn polygons (scale 0.92, inscribed radius r) must not overlap along any edge
-    const inradius = (c) => 0.92 * c.r * Math.cos(Math.PI / c.poly.length);
-    for (let i = 0; i < N; i++)
-      for (const j of cells[i].neighbors)
-        if (j > i)
-          assert.ok(dist(cells[i].center, cells[j].center) > inradius(cells[i]) + inradius(cells[j]),
-            `drawn cells ${i},${j} overlap`);
+    // the flat drawn cell must lie inside the true spherical cell. Cells tile
+    // the sphere, so containment also guarantees adjacent drawn cells cannot
+    // overlap. The frame is ring-aligned (u points at ring corner 0) and the
+    // fitted radius is the largest regular polygon that fits, so corners and
+    // edge midpoints are the extreme points to check.
+    for (let i = 0; i < N; i++) {
+      const c = cells[i];
+      const n = c.poly.length;
+      const { u, w } = c.frame;
+      assert.ok(Math.abs(dot(u, c.center)) < 1e-12, 'frame u is not tangent');
+      assert.ok(Math.abs(dot(w, c.center)) < 1e-12, 'frame w is not tangent');
+      assert.ok(Math.abs(dot(u, w)) < 1e-12, 'frame is not orthogonal');
+      assert.ok(dot(u, c.poly[0]) > 0, 'frame u does not point at ring corner 0');
+      assert.ok(c.radius > 0);
+      // spherical half-spaces dot(a × b, p) >= 0 define the convex cell ring
+      const inside = (p) => {
+        for (let k = 0; k < n; k++) {
+          const a = c.poly[k], b = c.poly[(k + 1) % n];
+          assert.ok(dot(cross(a, b), p) >= -1e-9, `drawn cell ${i} pokes outside its true cell`);
+        }
+      };
+      for (let k = 0; k < n; k++) {
+        for (const t of [0, 0.5, 1]) { // corners and edge midpoint
+          const th = ((k + t) / n) * Math.PI * 2;
+          const rr = t === 0.5 ? c.radius * Math.cos(Math.PI / n) : c.radius;
+          // the half-space test is a cone condition, so no normalization needed
+          inside([
+            c.center[0] + Math.cos(th) * rr * u[0] + Math.sin(th) * rr * w[0],
+            c.center[1] + Math.cos(th) * rr * u[1] + Math.sin(th) * rr * w[1],
+            c.center[2] + Math.cos(th) * rr * u[2] + Math.sin(th) * rr * w[2],
+          ]);
+        }
+      }
+    }
   });
 }
