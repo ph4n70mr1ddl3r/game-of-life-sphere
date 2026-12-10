@@ -197,6 +197,42 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
           ]);
         }
       }
+
+      // the drawn radius must respect the fitted cap: it may never exceed
+      // 0.96 × the true inscribed regular-polygon radius. That radius is
+      // computed independently here by dense sampling of the ring boundary in
+      // gnomonic coordinates (great-circle edges are straight there): at angle
+      // th the regular polygon reaches R·cos(π/n)/cos(sector − π/n), where
+      // sector is th's offset within its corner-to-corner wedge, so
+      // R ≤ radiusAt(th)·cos(sector − π/n)/cos(π/n).
+      const ring = c.poly.map((p) => {
+        const k = 1 / dot(p, c.center);
+        return [dot(p, u) * k, dot(p, w) * k];
+      });
+      const radiusAt = (th) => {
+        const dx = Math.cos(th), dy = Math.sin(th);
+        let best = Infinity;
+        for (let k = 0; k < n; k++) {
+          const a = ring[k], b = ring[(k + 1) % n];
+          const ex = b[0] - a[0], ey = b[1] - a[1];
+          const den = dx * ey - dy * ex;
+          if (Math.abs(den) < 1e-12) continue;
+          const t = (a[0] * ey - a[1] * ex) / den;
+          const s = (a[0] * dy - a[1] * dx) / den;
+          if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+        }
+        return best;
+      };
+      const wedge = (2 * Math.PI) / n;
+      let fitTrue = Infinity;
+      const SAMPLES = 720;
+      for (let s = 0; s < SAMPLES; s++) {
+        const th = (s / SAMPLES) * 2 * Math.PI;
+        const sector = ((th % wedge) + wedge) % wedge;
+        fitTrue = Math.min(fitTrue, radiusAt(th) * Math.cos(sector - Math.PI / n) / Math.cos(Math.PI / n));
+      }
+      assert.ok(c.radius <= fitTrue * 0.96 + fitTrue * 1e-9,
+        `drawn cell ${i} radius ${c.radius} exceeds the 0.96 fitted cap (true fit ${fitTrue})`);
     }
   });
 }

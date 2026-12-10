@@ -122,7 +122,10 @@ export function buildGoldbergCells(freq) {
         if (Math.abs(den) < 1e-12) continue;
         const t = (a[0] * ey - a[1] * ex) / den;
         const s = (a[0] * dy - a[1] * dx) / den;
-        if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+        // a ray aimed at a shared ring corner lands at s ≈ 1 on one edge and
+        // s ≈ 0 on the next; strict bounds would reject both and silently drop
+        // the constraint, so allow float error at the endpoints
+        if (t > 0 && s >= -1e-9 && s <= 1 + 1e-9) best = Math.min(best, t);
       }
       return best;
     };
