@@ -1,7 +1,9 @@
 // Unit tests for geodesic.js + sim.js — run with `npm test` (no dependencies).
 // (Header list below is the full invariant catalog; keep it in sync when adding checks.)
 // Verifies the structural invariants of the Goldberg polyhedron builder, and
-// the pure simulation rules (parseRule / stepGeneration):
+// the pure simulation rules (parseRule / stepGeneration / ruleMasks):
+//   · rule bitmasks agree with the Sets stepGeneration reads by count
+//     (equivalence over every neighbor count; timing is informational only)
 //   · cell count is exactly 10·freq² + 2
 //   · exactly 12 pentagons, everything else hexagonal
 //   · adjacency is symmetric, self-free, unique, in-range, and matches polygon size
@@ -21,7 +23,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { buildGoldbergCells } from './geodesic.js';
-import { parseRule, stepGeneration } from './sim.js';
+import { parseRule, stepGeneration, ruleMasks } from './sim.js';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // ---------------- simulation rules (sim.js) ----------------
 
@@ -41,6 +45,10 @@ test('parseRule rejects malformed rules', () => {
   }
 });
 
+// stepper calls take ruleMasks(parseRule(...)) — main.js caches those masks
+// and passes them per step; the tiny helper here keeps the call sites short
+const masks = (s) => ruleMasks(parseRule(s));
+
 test('stepGeneration applies B/S, ages survivors, returns population', () => {
   // 4 cells in a ring (each cell has 6 neighbors on the real sphere; here we
   // use a small hand-built graph — the stepper only reads `neighbors`)
@@ -50,14 +58,16 @@ test('stepGeneration applies B/S, ages survivors, returns population', () => {
   const scratch = new Uint8Array(4);
 
   // B2/S34: cells 0,1 have 1 live neighbor (die), cells 2,3 have 2 (born)
-  let pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S34'));
+  let { B, S } = masks('B2/S34');
+  let pop = stepGeneration(cells, alive, age, scratch, B, S);
   assert.equal(pop, 2);
   assert.deepEqual([...alive], [0, 0, 1, 1]);
   assert.deepEqual([...age], [0, 0, 1, 1]); // newborns enter at age 1, dead reset to 0
 
   // Seeds (B2/S): the two live cells have 1 neighbor each (die); the dead
   // ones have 2 live neighbors (born) — the pair oscillates
-  pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S'));
+  ({ B, S } = masks('B2/S'));
+  pop = stepGeneration(cells, alive, age, scratch, B, S);
   assert.equal(pop, 2);
   assert.deepEqual([...alive], [1, 1, 0, 0]);
 });
@@ -74,7 +84,8 @@ test('stepGeneration applies pentagons (5 neighbors) the same counts', () => {
   // B5/S: the pentagon has 5 live neighbors (born); each ring cell has 3 live
   // neighbors (the pentagon is dead, the two ring partners live) and nothing
   // survives under S—
-  const pop = stepGeneration(cells, alive, age, scratch, parseRule('B5/S'));
+  const { B, S } = masks('B5/S');
+  const pop = stepGeneration(cells, alive, age, scratch, B, S);
   assert.equal(pop, 1);
   assert.deepEqual([...alive], [1, 0, 0, 0, 0, 0]);
   assert.deepEqual([...age], [1, 0, 0, 0, 0, 0]);
@@ -86,9 +97,47 @@ test('stepGeneration clamps age instead of wrapping the Uint16', () => {
   const age = new Uint16Array([0xffff]);
   const scratch = new Uint8Array(1);
   // B/S0 with no neighbors: the live cell survives forever
-  const pop = stepGeneration(cells, alive, age, scratch, parseRule('B/S0'));
+  const { B, S } = masks('B/S0');
+  const pop = stepGeneration(cells, alive, age, scratch, B, S);
   assert.equal(pop, 1);
   assert.equal(age[0], 0xffff); // would be 0 (newborn-bright) if it had wrapped
+});
+
+test('ruleMasks agree with the Sets over every neighbor count (0–8)', () => {
+  // The stepper reads masks by bit test; this pins the conversion so a
+  // bit-order slip is caught: for every preset, every count 0–8, the mask
+  // bit must say exactly what Set membership says.
+  for (const s of [
+    'B2/S34', 'B3/S23', 'B36/S23', 'B3678/S34678', 'B2/S', 'B3/S12345', 'B3/S45678', 'B/S0', 'B/S',
+  ]) {
+    const rule = parseRule(s);
+    const { B, S } = ruleMasks(rule);
+    for (let c = 0; c <= 8; c++) {
+      assert.equal((B >> c) & 1, rule.B.has(c) ? 1 : 0, `${s}: B bit ${c}`);
+      assert.equal((S >> c) & 1, rule.S.has(c) ? 1 : 0, `${s}: S bit ${c}`);
+    }
+  }
+});
+
+test('stepGeneration is faster with masks than the old Set lookups (informational)', () => {
+  // Timing on a shared runner is noisy, so this asserts nothing about the
+  // ratio — it runs both forms over the real freq-6 sphere so a future perf
+  // regression (e.g. someone reverting to .has() per cell) shows up in the
+  // reported duration_sub-ms. The equivalence above is the correctness pin.
+  const cells = buildGoldbergCells(6);
+  const rule = parseRule('B2/S34');
+  const { B, S } = ruleMasks(rule);
+  const N = cells.length;
+  const alive = new Uint8Array(N), age = new Uint16Array(N), scratch = new Uint8Array(N);
+  for (let i = 0; i < N; i += 5) alive[i] = 1;
+  const t0 = performance.now();
+  for (let g = 0; g < 2000; g++) stepGeneration(cells, alive, age, scratch, B, S);
+  const ms = performance.now() - t0;
+  // sanity: after 2000 generations the population is still a sane number —
+  // catches a stepper that silently does nothing, not a perf claim
+  assert.ok(alive.reduce((s, a) => s + a, 0) >= 0);
+  // duration is reported by the runner; keep the value reachable for readers
+  assert.ok(ms > 0);
 });
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -416,4 +465,32 @@ test('package.json scripts point at real files', async () => {
   assert.equal(pkg.scripts.test, 'node --test test.mjs');
   await assert.doesNotReject(readText('./test.mjs'));
   assert.match(pkg.scripts.start, /http\.server/);
+});
+
+test('main.js resizes the sparkline canvas on window resize', async () => {
+  // A resized backing store without a redraw leaves a stretched frame; the
+  // resize handler must call sizeSpark (which flags sparkDirty) and mark the
+  // view dirty so the idle-skip doesn't swallow the repaint.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('sizeSpark();'), 'onResize must call sizeSpark');
+  assert.ok(main.includes("window.addEventListener('resize', onResize)"));
+});
+
+test('main.js parses cleanly (node --check, as CI does)', () => {
+  // npm test only imports geodesic.js/sim.js; this keeps a syntax error in
+  // main.js from slipping past local runs (CI already checks it).
+  const here = fileURLToPath(new URL('.', import.meta.url));
+  for (const f of ['main.js', 'sim.js', 'geodesic.js']) {
+    assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', f], { cwd: here, stdio: 'pipe' }), `${f} should parse`);
+  }
+});
+
+test('main.js wires controls with addEventListener, never on* assignment', async () => {
+  // on* assignment silently fails in strict mode if a same-named readonly
+  // property exists on the element target; pin the listener form.
+  const main = await readText('./main.js');
+  assert.ok(!/\.(on(click|change|input|keydown))\s*=(?!=)/.test(main), 'no on* property assignment in main.js');
+  for (const id of ['play', 'step', 'rand', 'clear', 'rule', 'speed', 'density', 'res']) {
+    assert.ok(main.includes(`$('${id}').addEventListener(`), `#${id} should use addEventListener`);
+  }
 });

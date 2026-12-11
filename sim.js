@@ -21,19 +21,36 @@ export function parseRule(s) {
  * Uint16 never wraps newborn-bright) and reset to 0 on death — visually they
  * saturate far earlier (main.js maps age >= 22 to the oldest color); a click-seeded
  * live cell starts at age 1 (see main.js), newborns enter at age 1.
+ * @param {number} ruleB bitmask of birth counts (bit c set = born with c neighbors)
+ * @param {number} ruleS bitmask of survival counts
  * @returns {number} the new live-cell population
+ *
+ * Counts are passed as bitmasks (see ruleMasks below) rather than the Sets
+ * themselves: this loop runs per cell per generation, and `(mask >> cnt) & 1`
+ * avoids a Set lookup per cell. main.js caches the masks beside `rule` and
+ * rebuilds them when the preset changes.
  */
-export function stepGeneration(cells, alive, age, scratch, rule) {
+export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
   const N = alive.length;
   let pop = 0;
   for (let i = 0; i < N; i++) {
     const nb = cells[i].neighbors;
     let cnt = 0;
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
-    scratch[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
+    scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
     age[i] = scratch[i] ? Math.min(age[i] + 1, 0xffff) : 0;
   }
   alive.set(scratch);
   return pop;
+}
+
+/**
+ * Convert a parsed rule's count Sets into the bitmasks stepGeneration takes.
+ * @param {{B: Set<number>, S: Set<number>}} rule
+ * @returns {{B: number, S: number}} bit c set = count c is in the set
+ */
+export function ruleMasks(rule) {
+  const mask = (set) => { let m = 0; for (const c of set) m |= 1 << c; return m; };
+  return { B: mask(rule.B), S: mask(rule.S) };
 }

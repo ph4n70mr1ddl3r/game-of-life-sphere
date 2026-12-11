@@ -4,7 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildGoldbergCells } from './geodesic.js';
-import { parseRule, stepGeneration } from './sim.js';
+import { parseRule, stepGeneration, ruleMasks } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin');
@@ -51,7 +51,12 @@ composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight),
 composer.addPass(new OutputPass());
 
 // ---------------- simulation state ----------------
-let cells = [], N = 0;
+// This file is an ES module, so every `let`/`const` below is module-scoped and
+// never collides with the window named-access globals the id'd elements in
+// index.html create (a classic script's `let speed` would shadow #speed's
+// global cleanly too — but an undeclared `speed = …` anywhere would silently
+// write to that global instead. Keep bare id-named assignments out.)
+let cells = [], N = 0, avgR = 0; // avgR: mean cell circumradius (drag threshold below)
 let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
 let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
@@ -69,6 +74,11 @@ let playing = true, stepsPerSec = 0, density = 0;
 let instancesDirty = true, sparkDirty = true, viewDirty = true;
 
 let rule = parseRule($('rule').value);
+// bitmasks mirror rule.B/rule.S for the stepper's hot loop (see sim.js
+// stepGeneration)
+let { B: ruleB, S: ruleS } = ruleMasks(rule);
+const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+const MAX_STEPS_PER_FRAME = 8; // catch-up bound; excess is dropped, never banked
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
@@ -115,6 +125,7 @@ function buildWorld(freq) {
     pent: c.pent,
   }));
   N = cells.length;
+  avgR = cells.reduce((s, c) => s + c.r, 0) / N;
   alive = new Uint8Array(N);
   age = new Uint16Array(N);
   scratch = new Uint8Array(N);
@@ -219,7 +230,7 @@ function recount() {
 
 function step() {
   // the pure stepper (sim.js): advances alive/age in place, returns the count
-  pop = stepGeneration(cells, alive, age, scratch, rule);
+  pop = stepGeneration(cells, alive, age, scratch, ruleB, ruleS);
   gen++;
   instancesDirty = true;
   history.push(pop);
@@ -334,8 +345,10 @@ el.addEventListener('pointermove', (e) => {
   if (pointers.size === 1) {
     // 6px click-vs-drag threshold, but never smaller than the screen size of
     // a cell radius at the current zoom — a tap that drifts a few px rotating
-    // the sphere would otherwise paint a cell far from the down point
-    const cellPx = (N ? 2 * cells[0].r : 0.3) * innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist);
+    // the sphere would otherwise paint a cell far from the down point.
+    // Cell sizes vary little (pentagons aside), so the mean r stands in for
+    // any single cell; TAN_HALF_FOV/dist are camera constants, hoisted above.
+    const cellPx = (N ? 2 * avgR : 0.3) * innerHeight / (2 * TAN_HALF_FOV * dist);
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
     theta -= dx * 0.005;
     phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
@@ -431,23 +444,30 @@ function paintAt(e) {
 }
 
 // ---------------- UI wiring ----------------
-$('play').onclick = () => {
+// addEventListener throughout: on* property assignment silently drops the
+// handler in strict mode if a same-named readonly property exists (e.g. a
+// `speed` global from an id'd element — see the named-globals note above
+// the simulation state), whereas a listener reference fails loudly nowhere.
+$('play').addEventListener('click', () => {
   playing = !playing;
   $('play').textContent = playing ? 'Pause' : 'Play';
-};
-$('step').onclick = () => step();
-$('rand').onclick = () => randomize();
-$('clear').onclick = () => clearWorld();
-$('rule').onchange = (e) => { rule = parseRule(e.target.value); };
-$('speed').oninput = (e) => {
+});
+$('step').addEventListener('click', () => step());
+$('rand').addEventListener('click', () => randomize());
+$('clear').addEventListener('click', () => clearWorld());
+$('rule').addEventListener('change', (e) => {
+  rule = parseRule(e.target.value);
+  ({ B: ruleB, S: ruleS } = ruleMasks(rule));
+});
+$('speed').addEventListener('input', (e) => {
   stepsPerSec = +e.target.value;
   $('speedval').textContent = stepsPerSec + '/s';
-};
-$('density').oninput = (e) => {
+});
+$('density').addEventListener('input', (e) => {
   density = +e.target.value / 100;
   $('densityval').textContent = e.target.value + '%';
-};
-$('res').onchange = (e) => buildWorld(+e.target.value);
+});
+$('res').addEventListener('change', (e) => buildWorld(+e.target.value));
 
 window.addEventListener('keydown', (e) => {
   // skip while any control has focus: Space on a focused button would both
@@ -500,21 +520,24 @@ let last = performance.now(), acc = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  // nothing changed since the last frame (paused, no spin, no pointer
-  // down, no camera move — drag/pinch/wheel set viewDirty) and the
-  // render from last frame is still on screen — skip the redraw so a paused
-  // app doesn't burn GPU/battery re-rendering a static frame
+  // nothing changed since the last frame (paused, no spin, no camera move —
+  // drag/pinch/wheel set viewDirty) and the render from last frame is still
+  // on screen — skip the redraw so a paused app doesn't burn GPU/battery
+  // re-rendering a static frame. A pointer merely held still is no reason to
+  // render: its moves already set viewDirty (orbit) or repaint via pinch
+  // (which also sets viewDirty), and a tap's paintAt sets neither — it relies
+  // on the next frame's instancesDirty/render, which this skip respects.
   const spinning = spinEl.checked && pointers.size === 0;
-  if (!playing && !spinning && pointers.size === 0 && !instancesDirty && !sparkDirty && !viewDirty && !(gen !== lastGen || pop !== lastPop)) {
+  if (!playing && !spinning && !instancesDirty && !sparkDirty && !viewDirty && !(gen !== lastGen || pop !== lastPop)) {
     requestAnimationFrame(frame);
     return;
   }
 
   if (playing) {
     acc += dt * stepsPerSec;
-    let guard = 0;
-    while (acc >= 1 && guard < 8) { step(); acc -= 1; guard++; }
-    if (acc >= 1) acc = 0; // don't spiral if tab was backgrounded
+    let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
+    while (steps-- > 0) step();
+    acc = Math.max(0, acc - Math.floor(acc)); // keep only the sub-step remainder; banking the rest would spiral after a background tab (same guard as the cap above)
   }
 
   if (spinning) group.rotation.y += dt * 0.18;
