@@ -73,10 +73,10 @@ let playing = true, stepsPerSec = 0, density = 0;
 // redraws it once, not once per step.
 let instancesDirty = true, sparkDirty = true, viewDirty = true;
 
-let rule = parseRule($('rule').value);
-// bitmasks mirror rule.B/rule.S for the stepper's hot loop (see sim.js
-// stepGeneration)
-let { B: ruleB, S: ruleS } = ruleMasks(rule);
+// bitmasks mirror the parsed rule's B/S counts for the stepper's hot loop
+// (see sim.js stepGeneration); only the masks are kept — nothing reads the
+// parsed Sets after this point
+let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 const MAX_STEPS_PER_FRAME = 8; // catch-up bound; excess is dropped, never banked
 const HISTORY_MAX = 140; // sparkline window, in generations
@@ -206,26 +206,21 @@ function buildWorld(freq) {
 }
 
 function randomize() {
+  pop = 0;
   for (let i = 0; i < N; i++) {
     const a = Math.random() < density ? 1 : 0;
-    alive[i] = a; age[i] = a;
+    alive[i] = a; age[i] = a; pop += a;
   }
   gen = 0;
   instancesDirty = true; sparkDirty = true;
-  recount();
   history = [pop]; // seed the sparkline so gen 0 already shows its population
 }
 
 function clearWorld() {
   alive.fill(0); age.fill(0);
+  pop = 0;
   gen = 0; history = [0]; // one 0-point baseline so the sparkline shows a flat line at gen 0
   instancesDirty = true; sparkDirty = true;
-  recount();
-}
-
-function recount() {
-  pop = 0;
-  for (let i = 0; i < N; i++) pop += alive[i];
 }
 
 function step() {
@@ -234,7 +229,7 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  // history array capped at HISTORY_MAX samples (see drawSpark for the windowing)
+  // history is capped at HISTORY_MAX samples here, so it *is* the sparkline window
   if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
   sparkDirty = true; // redrawn once per frame, not once per step
 }
@@ -464,8 +459,7 @@ $('step').addEventListener('click', (e) => { step(); blurAfterMouseClick(e); });
 $('rand').addEventListener('click', (e) => { randomize(); blurAfterMouseClick(e); });
 $('clear').addEventListener('click', (e) => { clearWorld(); blurAfterMouseClick(e); });
 $('rule').addEventListener('change', (e) => {
-  rule = parseRule(e.target.value);
-  ({ B: ruleB, S: ruleS } = ruleMasks(rule));
+  ({ B: ruleB, S: ruleS } = ruleMasks(parseRule(e.target.value)));
 });
 $('speed').addEventListener('input', (e) => {
   stepsPerSec = +e.target.value;
@@ -569,7 +563,7 @@ function frame(now) {
 }
 
 sizeSpark();
-buildWorld(+$('res').value); // resolution picked in the panel (362 cells by default)
+buildWorld(+$('res').value); // resolution picked in the panel (markup-selected, 362 cells today)
 // the frame loop clears the loading overlay after its first render (see
 // firstFrameDrawn) — if setup above throws (e.g. WebGL unavailable), the
 // overlay's error handler in index.html stays visible instead of a blank

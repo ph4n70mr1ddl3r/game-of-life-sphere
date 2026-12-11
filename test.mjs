@@ -19,11 +19,13 @@
 //   · index.html stays consistent with main.js/sim.js (ids, rule presets,
 //     resolution labels, initial slider labels, exactly-one-selected rules
 //     and resolutions, theme-color vs scene background, HISTORY_MAX vs
-//     README, capture-phase boot error handler, mouse-click blur)
+//     README, capture-phase boot error handler, mouse-click blur,
+//     reduced-motion uncheck of auto-rotate, import-map paths resolvable)
 //   · vendored three.js revision matches the version the docs claim
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { buildGoldbergCells } from './geodesic.js';
 import { parseRule, stepGeneration, ruleMasks } from './sim.js';
 import { execFileSync } from 'node:child_process';
@@ -249,8 +251,9 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
     }
 
     // manifold: every ring corner is shared by exactly 3 cells (dual face centers).
-    // Quantized keys, same 1e7 scale as geodesic.js dedup (and main.js seam keys):
-    // exact floats would split a corner whose copies differ by an ulp.
+    // Quantized keys at 1e7 (the same scale as main.js's seam keys): exact floats
+    // would split a corner whose copies differ by an ulp — corners are computed
+    // per-face in geodesic.js, so the 3 copies are near-identical, not bit-identical.
     const cornerUse = new Map();
     for (const c of cells)
       for (const p of c.poly) {
@@ -533,4 +536,39 @@ test('cross-file constants stay in sync (theme color, sparkline window, boot err
   // with bubbles=false) and the overlay would hang on "loading renderer…".
   assert.ok(/addEventListener\('error'[\s\S]*?\}, true\)/.test(html),
     'boot error handler must listen in the capture phase');
+});
+
+test('import map paths resolve and every three/addons import in main.js exists', async () => {
+  const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
+  const im = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(im, 'import map present');
+  const map = JSON.parse(im[1]);
+  assert.ok(map.imports.three.startsWith('./'));
+  assert.ok(existsSync(new URL(map.imports.three, import.meta.url)), 'three path resolves');
+  assert.ok(map.imports['three/addons/'].endsWith('/'));
+  assert.ok(existsSync(new URL(map.imports['three/addons/'], import.meta.url)), 'addons prefix resolves');
+  const addonImports = [...main.matchAll(/from 'three\/addons\/([^']+)'/g)].map((m) => m[1]);
+  assert.ok(addonImports.length >= 4, 'sanity: found the post-processing imports');
+  for (const p of addonImports) {
+    const target = new URL(map.imports['three/addons/'] + p, import.meta.url);
+    assert.ok(existsSync(target), `three/addons/${p} should exist under the vendored addons prefix`);
+    const src = await readFile(target, 'utf8');
+    for (const rel of src.matchAll(/(?:from|import) '(\.[^']+)'/g)) {
+      // relative imports inside vendored addons stay within vendor/ (and must
+      // resolve) — the import map cannot fix a missing sibling file
+      const t2 = new URL(rel[1], target);
+      assert.ok(existsSync(t2), `${p} imports missing ${rel[1]}`);
+    }
+  }
+});
+
+test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {
+  const main = await readText('./main.js');
+  assert.ok(main.includes("matchMedia('(prefers-reduced-motion: reduce)').matches"),
+    'reduced-motion check present');
+  assert.ok(/matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) spinEl\.checked = false;/.test(main),
+    'reduced motion unchecks the spin checkbox at startup');
+  const html = await readText('./index.html');
+  assert.ok(/<input id="spin" type="checkbox" checked>/.test(html),
+    'markup defaults spin on, so the script uncheck is load-bearing');
 });

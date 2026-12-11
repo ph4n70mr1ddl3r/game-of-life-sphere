@@ -13,6 +13,13 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+// Drawn-cell fit caps (see the fit computation in buildGoldbergCells): the flat
+// cell is never wider than FIT_R_FRAC× the mean circumradius, nor wider than
+// FIT_MARGIN× the true inscribed regular-polygon radius. test.mjs pins
+// FIT_MARGIN independently by dense sampling.
+const FIT_R_FRAC = 0.92;
+const FIT_MARGIN = 0.96;
+
 /**
  * @param {number} freq subdivision frequency (>=1). Cell count = 10*freq^2 + 2.
  * @returns cells: [{ center:[x,y,z], poly:[[x,y,z]...] (ordered ring of corners),
@@ -21,7 +28,7 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
  * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
  * `frame.u` points at ring corner 0 and `frame.w = center × u`; `radius` is the
  * largest regular ring-aligned polygon that fits inside the cell: the inscribed
- * fit scaled by 0.96, and never more than 0.92×r (see the fit computation below).
+ * fit scaled by FIT_MARGIN, and never more than FIT_R_FRAC×r (see the fit computation below).
  */
 export function buildGoldbergCells(freq) {
   // non-integer freq would silently corrupt the subdivision loops, so reject it
@@ -41,39 +48,52 @@ export function buildGoldbergCells(freq) {
     [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
   ];
 
-  // --- subdivide each face into freq^2 small triangles (dedup via quantized keys) ---
+  // --- subdivide each face into freq^2 small triangles ---
+  // Lattice points are keyed by intrinsic position, not float coordinates:
+  // corners by base-vertex index, edge points by (sorted edge, step from the
+  // lower-indexed end), interior points by (face, i, j). The same point
+  // interpolated from two adjacent faces can differ in the last float bits;
+  // float keys would split it into two seam vertices, and quantized keys
+  // could in principle merge two distinct points at high freq. Canonical
+  // keys create each point exactly once, so shared vertices are identical.
   const vmap = new Map();
   const verts = [];
-  // Quantized integer keys: identical points interpolated from different faces can
-  // differ in the last float bits (e.g. a coordinate that is truly 0 computing to
-  // +1e-17 vs -1e-17), so exact float keys would split them. Math.round also
-  // normalizes -0 -> "0" via String().
-  const addVert = (p) => {
-    p = norm(p);
-    const key = Math.round(p[0] * 1e7) + ',' + Math.round(p[1] * 1e7) + ',' + Math.round(p[2] * 1e7);
-    let i = vmap.get(key);
-    if (i === undefined) { i = verts.length; verts.push(p); vmap.set(key, i); }
-    return i;
-  };
+  const edgeKey = (p, q, k) => (p < q ? `e${p},${q},${k}` : `e${q},${p},${freq - k}`);
   const faces = [];
-  const gp = (a, b, c, i, j) => addVert([
-    a[0] + (b[0] - a[0]) * i / freq + (c[0] - a[0]) * j / freq,
-    a[1] + (b[1] - a[1]) * i / freq + (c[1] - a[1]) * j / freq,
-    a[2] + (b[2] - a[2]) * i / freq + (c[2] - a[2]) * j / freq,
-  ]);
-  for (const [A, B, C] of baseF) {
+  const gp = (fi, A, B, C, a, b, c, i, j) => {
+    let key;
+    if (i === 0 && j === 0) key = 'v' + A;
+    else if (i === freq && j === 0) key = 'v' + B;
+    else if (i === 0 && j === freq) key = 'v' + C;
+    else if (j === 0) key = edgeKey(A, B, i);
+    else if (i === 0) key = edgeKey(A, C, j);
+    else if (i + j === freq) key = edgeKey(B, C, j);
+    else key = `f${fi},${i},${j}`;
+    let idx = vmap.get(key);
+    if (idx === undefined) {
+      idx = verts.length;
+      verts.push(norm([
+        a[0] + (b[0] - a[0]) * i / freq + (c[0] - a[0]) * j / freq,
+        a[1] + (b[1] - a[1]) * i / freq + (c[1] - a[1]) * j / freq,
+        a[2] + (b[2] - a[2]) * i / freq + (c[2] - a[2]) * j / freq,
+      ]));
+      vmap.set(key, idx);
+    }
+    return idx;
+  };
+  baseF.forEach(([A, B, C], fi) => {
     const a = baseV[A], b = baseV[B], c = baseV[C];
     for (let i = 0; i < freq; i++) {
       for (let j = 0; j < freq - i; j++) {
-        const v00 = gp(a, b, c, i, j), v10 = gp(a, b, c, i + 1, j), v01 = gp(a, b, c, i, j + 1);
+        const v00 = gp(fi, A, B, C, a, b, c, i, j), v10 = gp(fi, A, B, C, a, b, c, i + 1, j), v01 = gp(fi, A, B, C, a, b, c, i, j + 1);
         faces.push([v00, v10, v01]);
         if (i + j < freq - 1) {
-          const v11 = gp(a, b, c, i + 1, j + 1);
+          const v11 = gp(fi, A, B, C, a, b, c, i + 1, j + 1);
           faces.push([v10, v11, v01]);
         }
       }
     }
-  }
+  });
 
   // --- adjacency: vertex->vertex (cell neighbors), vertex->incident face centers ---
   const n = verts.length;
@@ -141,7 +161,7 @@ export function buildGoldbergCells(freq) {
       const th = (k / ring.length) * 2 * Math.PI;
       fit = Math.min(fit, radiusAt(th), radiusAt(th + Math.PI / ring.length) / Math.cos(Math.PI / ring.length));
     }
-    const scale = Math.min(r * 0.92, fit * 0.96);
+    const scale = Math.min(r * FIT_R_FRAC, fit * FIT_MARGIN);
 
     cells.push({
       center, poly, r, neighbors: [...nbr[v]], pent: nbr[v].size === 5,
