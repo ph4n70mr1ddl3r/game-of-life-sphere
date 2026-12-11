@@ -17,7 +17,9 @@
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
 //   · index.html stays consistent with main.js/sim.js (ids, rule presets,
-//     resolution labels, initial slider labels)
+//     resolution labels, initial slider labels, exactly-one-selected rules
+//     and resolutions, theme-color vs scene background, HISTORY_MAX vs
+//     README, capture-phase boot error handler, mouse-click blur)
 //   · vendored three.js revision matches the version the docs claim
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -119,11 +121,12 @@ test('ruleMasks agree with the Sets over every neighbor count (0–8)', () => {
   }
 });
 
-test('stepGeneration is faster with masks than the old Set lookups (informational)', () => {
-  // Timing on a shared runner is noisy, so this asserts nothing about the
-  // ratio — it runs both forms over the real freq-6 sphere so a future perf
-  // regression (e.g. someone reverting to .has() per cell) shows up in the
-  // reported duration_sub-ms. The equivalence above is the correctness pin.
+test('stepGeneration over the real freq-6 sphere (informational timing + regression pin)', () => {
+  // Timing on a shared runner is noisy, so this asserts nothing about speed —
+  // the duration shows up in the runner report so a future perf regression
+  // (e.g. someone reverting to Set lookups per cell) is visible there. What it
+  // does pin is the long-run population: a stepper that silently does nothing
+  // (or drifts) shows up as a wrong count, not a >= 0 tautology.
   const cells = buildGoldbergCells(6);
   const rule = parseRule('B2/S34');
   const { B, S } = ruleMasks(rule);
@@ -133,11 +136,9 @@ test('stepGeneration is faster with masks than the old Set lookups (informationa
   const t0 = performance.now();
   for (let g = 0; g < 2000; g++) stepGeneration(cells, alive, age, scratch, B, S);
   const ms = performance.now() - t0;
-  // sanity: after 2000 generations the population is still a sane number —
-  // catches a stepper that silently does nothing, not a perf claim
-  assert.ok(alive.reduce((s, a) => s + a, 0) >= 0);
-  // duration is reported by the runner; keep the value reachable for readers
-  assert.ok(ms > 0);
+  assert.ok(ms > 0); // reachable for readers; the runner reports the duration
+  assert.equal(alive.reduce((s, a) => s + a, 0), 12,
+    'population after 2000 gens of B2/S34 from the every-5th seed — a drift here means the stepper changed behavior');
 });
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -417,6 +418,10 @@ test('every rule preset in index.html parses', async () => {
   assert.ok(rules.length >= 1, 'sanity: found the selected rule');
   assert.equal(new Set(all).size, all.length, 'duplicate rule preset values');
   for (const r of all) assert.doesNotThrow(() => parseRule(r), `rule preset ${r} does not parse`);
+  // exactly one selected — a second `selected` silently makes the browser
+  // pick the last, and the README's "Default is Hex Life B2/S34" would lie
+  assert.equal(rules.length, 1, `expected exactly one selected rule preset, found ${rules.length}`);
+  assert.equal(rules[0], 'B2/S34', 'selected rule must be the documented default B2/S34');
 });
 
 test('resolution labels match the true cell counts', async () => {
@@ -433,6 +438,8 @@ test('resolution labels match the true cell counts', async () => {
   }
   const selected = resBlock.match(/<option value="(\d+)" selected>/);
   assert.ok(selected, 'exactly one resolution should be selected');
+  assert.equal([...resBlock.matchAll(/<option value="\d+" selected>/g)].length, 1,
+    'a second selected resolution option would silently override the first');
   const main = await readText('./main.js');
   assert.ok(main.includes("buildWorld(+$('res').value)"), 'startup must build the resolution selected in the markup');
 });
@@ -493,4 +500,37 @@ test('main.js wires controls with addEventListener, never on* assignment', async
   for (const id of ['play', 'step', 'rand', 'clear', 'rule', 'speed', 'density', 'res']) {
     assert.ok(main.includes(`$('${id}').addEventListener(`), `#${id} should use addEventListener`);
   }
+  // Mouse-clicked buttons must blur back to <body>, else the BUTTON-focus
+  // keydown skip (see the handler) swallows s/r/→ until the user clicks
+  // elsewhere; keyboard activation (detail === 0) must keep focus.
+  assert.ok(main.includes("const blurAfterMouseClick = (e) => { if (e.detail > 0) e.currentTarget.blur(); };"),
+    'mouse-click blur helper present');
+  assert.equal((main.match(/blurAfterMouseClick\(e\)/g) || []).length, 4,
+    'all four panel buttons blur after a mouse click');
+});
+
+test('cross-file constants stay in sync (theme color, sparkline window, boot error capture)', async () => {
+  // These literals live in two files each; drift is invisible at runtime
+  // (a mismatched theme color flashes the wrong chrome, a changed
+  // HISTORY_MAX silently contradicts the README) so pin them pairwise.
+  const [html, main, readme] = await Promise.all([
+    readText('./index.html'), readText('./main.js'), readText('./README.md'),
+  ]);
+  const theme = html.match(/<meta name="theme-color" content="(#[0-9a-fA-F]{6})">/);
+  assert.ok(theme, 'theme-color meta present');
+  const bg = main.match(/scene\.background = new THREE\.Color\((0x[0-9a-fA-F]+)\)/);
+  assert.ok(bg, 'scene background found in main.js');
+  assert.equal(theme[1].toLowerCase(), '#' + bg[1].slice(2).toLowerCase(),
+    'theme-color must match the WebGL scene background');
+
+  const histMax = main.match(/const HISTORY_MAX = (\d+);/);
+  assert.ok(histMax, 'HISTORY_MAX found in main.js');
+  assert.ok(readme.includes(`last ${histMax[1]} generations`),
+    `README should describe the sparkline as the last ${histMax[1]} generations`);
+
+  // The boot-error listener must be capture-phase: a bubble-phase listener
+  // misses module fetch/parse failures (they report on the <script> element
+  // with bubbles=false) and the overlay would hang on "loading renderer…".
+  assert.ok(/addEventListener\('error'[\s\S]*?\}, true\)/.test(html),
+    'boot error handler must listen in the capture phase');
 });

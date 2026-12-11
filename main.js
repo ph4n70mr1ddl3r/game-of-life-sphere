@@ -448,13 +448,21 @@ function paintAt(e) {
 // handler in strict mode if a same-named readonly property exists (e.g. a
 // `speed` global from an id'd element — see the named-globals note above
 // the simulation state), whereas a listener reference fails loudly nowhere.
-$('play').addEventListener('click', () => {
+// After a *mouse* click, return focus to <body>: a clicked button otherwise
+// keeps focus, and the keydown handler below skips BUTTON targets — s/r/→
+// would silently do nothing until the user notices and clicks elsewhere
+// (the canvas isn't focusable, so pointerdown there doesn't clear it either).
+// Keyboard-activated clicks (detail === 0: Space/Enter on a focused button)
+// keep focus, so the button stays tabbable and Space-repeat keeps working.
+const blurAfterMouseClick = (e) => { if (e.detail > 0) e.currentTarget.blur(); };
+$('play').addEventListener('click', (e) => {
   playing = !playing;
   $('play').textContent = playing ? 'Pause' : 'Play';
+  blurAfterMouseClick(e);
 });
-$('step').addEventListener('click', () => step());
-$('rand').addEventListener('click', () => randomize());
-$('clear').addEventListener('click', () => clearWorld());
+$('step').addEventListener('click', (e) => { step(); blurAfterMouseClick(e); });
+$('rand').addEventListener('click', (e) => { randomize(); blurAfterMouseClick(e); });
+$('clear').addEventListener('click', (e) => { clearWorld(); blurAfterMouseClick(e); });
 $('rule').addEventListener('change', (e) => {
   rule = parseRule(e.target.value);
   ({ B: ruleB, S: ruleS } = ruleMasks(rule));
@@ -473,7 +481,9 @@ window.addEventListener('keydown', (e) => {
   // skip while any control has focus: Space on a focused button would both
   // re-trigger the button (native activation) and call this handler, toggling
   // play twice; and letters pressed while a select/range is focused are for
-  // that control, not shortcuts (so panel "Reseed" = press R)
+  // that control, not shortcuts. Mouse-clicked buttons blur back to <body>
+  // (see blurAfterMouseClick above), so this skip only bites while a control
+  // is deliberately tabbed to — the shortcuts work everywhere else.
   // with a modifier held these are browser/OS chords (Ctrl+R reloads, …),
   // not shortcuts
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -550,6 +560,8 @@ function frame(now) {
   if (!firstFrameDrawn) {
     firstFrameDrawn = true;
     // instances and sparkline are on screen now — drop the overlay for good
+    // (the error handler in index.html sets its text; with no overlay left
+    // that write is a harmless no-op on a missing element)
     document.getElementById('boot')?.remove();
   }
   updateHud();

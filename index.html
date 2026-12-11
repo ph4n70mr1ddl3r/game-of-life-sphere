@@ -83,7 +83,7 @@
     <h1>HEXASPHERE</h1>
     <div class="sub">Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons
       (plus the 12 pentagons geometry demands).</div>
-    <p class="visually-hidden" id="cellhint">Keyboard: Tab to the controls — Space play/pause, S or → step, R reseed. To toggle a cell, click it (or tap it on touch).</p>
+    <p class="visually-hidden" id="cellhint">Keyboard: Space play/pause, S or → step, R reseed (mouse-clicked buttons return focus so these keep working; Tab to a control to use it with the keyboard instead). To toggle a cell, click it (or tap it on touch).</p>
     <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
     <canvas id="spark" role="img" aria-label="Population over the last generations" aria-describedby="cellhint"></canvas>
     <div class="row">
@@ -128,10 +128,15 @@
   <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed</div>
 
   <script>
+    // Capture phase is load-bearing: a module that fails to fetch/parse reports
+    // on its <script> element with bubbles=false, so a bubble-phase window
+    // listener never sees it — capture descends window→element and does.
+    // Uncaught runtime errors (e.g. WebGL unavailable) target window itself
+    // and reach the same listener at-target.
     window.addEventListener('error', function () {
       var b = document.getElementById('boot');
       if (b) b.querySelector('.bsub').textContent = 'failed to load — see console for details';
-    });
+    }, true);
   </script>
   <script type="module" src="./main.js"></script>
 </body>

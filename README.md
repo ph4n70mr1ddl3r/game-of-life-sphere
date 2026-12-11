@@ -33,7 +33,8 @@ and the `Copy`/`LuminosityHighPass`/`Output` shaders).
 - **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
   nearest one, so seams are clickable too)
 - **space** play/pause · **s / →** single step · **r** reseed (shortcuts are suspended
-  while a panel control has focus, so Space on a focused button activates just that button)
+  only while a panel control is deliberately focused — e.g. Tabbed to — so Space
+  activates just that control; mouse-clicked buttons hand focus straight back)
 - Panel: rule presets, speed (1–60 steps/s), seed density (applied on Reseed), sphere resolution (162–4002 cells)
 
 ## Rules
