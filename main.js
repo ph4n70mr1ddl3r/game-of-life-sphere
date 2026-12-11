@@ -59,12 +59,21 @@ let gen = 0, pop = 0, history = [];
 // defaults are read from the DOM below (after the elements exist), so the
 // markup stays the single source of truth for initial values
 let playing = true, stepsPerSec = 0, density = 0;
-// instance matrices/colors only depend on (alive, age), not on the camera, so
-// they only need rewriting when simulation state actually changes — auto-rotate
-// spins the group, which leaves per-instance data untouched
-let instancesDirty = true;
+// instance colors depend on (alive, age), not on the camera, so they only need
+// rewriting when simulation state actually changes — auto-rotate spins the
+// group, which leaves per-instance data untouched. Instance matrices never
+// change after buildWorld, so they are written exactly once there.
+// The sparkline redraw is likewise deferred to the next frame (sparkDirty),
+// so a burst of steps within one frame redraws it once, not once per step.
+let instancesDirty = true, sparkDirty = true;
 
 let rule = parseRule($('rule').value);
+const HISTORY_MAX = 140; // sparkline window, in generations
+
+// scratch objects, reused everywhere instead of allocating per cell/frame
+const _m = new THREE.Matrix4();
+const _s = new THREE.Vector3(), _c = new THREE.Color();
+const _P = new THREE.Vector3(), _rel = new THREE.Vector3(), _nrm = new THREE.Vector3();
 
 // flat regular polygon (hexagon/pentagon), lying in the local XY plane
 function flatPolyGeometry(sides) {
@@ -102,8 +111,8 @@ function buildWorld(freq) {
     radius: c.radius,
     neighbors: c.neighbors,
     pent: c.pent,
-    // per-cell orientation quaternion, precomputed once here because it never
-    // changes — updateInstances then only rebuilds scale + color per cell
+    // per-cell orientation quaternion, precomputed once here: placement is
+    // written once in buildWorld, updateInstances then only rewrites colors
     quat: new THREE.Quaternion().setFromRotationMatrix(
       new THREE.Matrix4().makeBasis(
         new THREE.Vector3(...c.frame.u),
@@ -126,15 +135,22 @@ function buildWorld(freq) {
 
   hexMesh = new THREE.InstancedMesh(flatPolyGeometry(6), mat, hexIdx.length);
   pentMesh = new THREE.InstancedMesh(flatPolyGeometry(5), mat, pentIdx.length);
-  hexMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);  // rewritten on every state change
-  pentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
   // direct index assignment (an indexOf per cell would be O(N²) at high resolution)
   hexIdx.forEach((ci, k) => { cells[ci].mesh = hexMesh; cells[ci].local = k; });
   pentIdx.forEach((ci, k) => { cells[ci].mesh = pentMesh; cells[ci].local = k; });
+  // placement never changes after this: write each instance matrix exactly
+  // once (default static usage) and only rewrite colors as the sim evolves
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
+  for (const mesh of [hexMesh, pentMesh]) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  for (const c of cells) {
+    _s.set(c.radius, c.radius, 1);
+    _m.compose(c.n, c.quat, _s); // flat on the sphere, no height
+    c.mesh.setMatrixAt(c.local, _m);
+  }
+  hexMesh.instanceMatrix.needsUpdate = pentMesh.instanceMatrix.needsUpdate = true;
   group.add(hexMesh, pentMesh);
 
   // dark inner sphere so you can't see through the gaps
@@ -180,15 +196,15 @@ function randomize() {
     alive[i] = a; age[i] = a;
   }
   gen = 0; history = [];
-  instancesDirty = true;
-  recount(); drawSpark();
+  instancesDirty = true; sparkDirty = true;
+  recount();
 }
 
 function clearWorld() {
   alive.fill(0); age.fill(0);
   gen = 0; history = [];
-  instancesDirty = true;
-  recount(); drawSpark();
+  instancesDirty = true; sparkDirty = true;
+  recount();
 }
 
 function recount() {
@@ -202,15 +218,14 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  if (history.length > 140) history.shift();
-  drawSpark();
+  if (history.length > HISTORY_MAX) history.shift();
+  sparkDirty = true; // redrawn once per frame, not once per step
 }
 
 // ---------------- per-instance visuals ----------------
-// cells are flat polygons lying directly on the sphere; liveness is conveyed
-// by brightness alone (dark dead → bright aqua newborn → violet elder)
-const _m = new THREE.Matrix4();
-const _s = new THREE.Vector3(), _c = new THREE.Color();
+// cells are flat polygons lying directly on the sphere (placement written
+// once in buildWorld); liveness is conveyed by brightness alone
+// (dark dead → bright aqua newborn → violet elder)
 const C_DEAD = new THREE.Color(0x18202e);
 const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
@@ -219,13 +234,6 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
 function updateInstances() {
   for (let i = 0; i < N; i++) {
     const c = cells[i];
-
-    // the precomputed per-cell quaternion carries the ring-aligned basis
-    // (u, w, n), so the flat polygon's XY plane lands on the tangent plane
-    // with its corner 0 pointing at ring corner 0, matching the true cell
-    _s.set(c.radius, c.radius, 1);
-    _m.compose(c.n, c.quat, _s); // flat on the sphere, no height
-
     if (alive[i]) {
       const a = age[i];
       _c.copy(C_NEW);
@@ -234,12 +242,9 @@ function updateInstances() {
     } else {
       _c.copy(C_DEAD);
     }
-
-    c.mesh.setMatrixAt(c.local, _m);
     c.mesh.setColorAt(c.local, _c);
   }
   for (const mesh of [hexMesh, pentMesh]) {
-    mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 }
@@ -256,6 +261,7 @@ function sizeSpark() {
   drawSpark();
 }
 function drawSpark() {
+  sparkDirty = false;
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
   if (history.length < 2) return;
@@ -356,16 +362,15 @@ function paintAt(e) {
     // including the far side — even for clicks on empty space.)
     group.updateMatrixWorld();
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
-    const P = new THREE.Vector3(), rel = new THREE.Vector3(), nrm = new THREE.Vector3();
     let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
-      if (D.dot(nrm.copy(cells[i].n).transformDirection(group.matrixWorld)) > 0) continue;
-      P.copy(cells[i].n).applyMatrix4(group.matrixWorld);
-      rel.subVectors(P, O);
-      const along = rel.dot(D);
+      if (D.dot(_nrm.copy(cells[i].n).transformDirection(group.matrixWorld)) > 0) continue;
+      _P.copy(cells[i].n).applyMatrix4(group.matrixWorld);
+      _rel.subVectors(_P, O);
+      const along = _rel.dot(D);
       if (along <= 0) continue;
-      const d = rel.addScaledVector(D, -along).length();
+      const d = _rel.addScaledVector(D, -along).length();
       if (d < best) { best = d; cellIndex = i; }
     }
     if (cellIndex < 0 || best > 2 * cells[cellIndex].r) return;
@@ -410,7 +415,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'r') randomize();
 });
 
-window.addEventListener('resize', () => {
+function onResize() {
   const dpr = Math.min(devicePixelRatio, 2); // e.g. window moved to another monitor
   renderer.setPixelRatio(dpr);
   composer.setPixelRatio(dpr);
@@ -419,7 +424,8 @@ window.addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
-});
+}
+window.addEventListener('resize', onResize);
 
 // initial control values come from the markup (single source of truth): the
 // slider positions, not literals duplicated here. Auto-rotate also honours
@@ -429,6 +435,7 @@ density = +$('density').value / 100;
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) spinEl.checked = false;
 
 // ---------------- main loop ----------------
+let firstFrameDrawn = false;
 let lastGen = -1, lastPop = -1;
 function updateHud() {
   if (gen !== lastGen) { genEl.textContent = gen; lastGen = gen; }
@@ -450,18 +457,22 @@ function frame(now) {
   if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
 
   if (instancesDirty) { updateInstances(); instancesDirty = false; }
+  if (sparkDirty) { drawSpark(); sparkDirty = false; }
   updateCamera();
   composer.render();
+  if (!firstFrameDrawn) {
+    firstFrameDrawn = true;
+    // instances and sparkline are on screen now — drop the overlay for good
+    document.getElementById('boot')?.remove();
+  }
   updateHud();
   requestAnimationFrame(frame);
 }
 
 sizeSpark();
 buildWorld(+$('res').value); // resolution picked in the panel (362 cells by default)
-// remove the loading overlay only once the first frame is on screen: if
-// setup above throws (e.g. WebGL unavailable), the overlay's error handler
-// in index.html stays visible instead of a blank page
-requestAnimationFrame(() => {
-  document.getElementById('boot')?.remove();
-  frame(performance.now());
-});
+// the frame loop clears the loading overlay after its first render (see
+// firstFrameDrawn) — if setup above throws (e.g. WebGL unavailable), the
+// overlay's error handler in index.html stays visible instead of a blank
+// page, so it isn't removed eagerly here.
+requestAnimationFrame(() => frame(performance.now()));
