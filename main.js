@@ -197,14 +197,15 @@ function randomize() {
     const a = Math.random() < density ? 1 : 0;
     alive[i] = a; age[i] = a;
   }
-  gen = 0; history = [];
+  gen = 0;
   instancesDirty = true; sparkDirty = true;
   recount();
+  history = [pop]; // seed the sparkline so gen 0 already shows its population
 }
 
 function clearWorld() {
   alive.fill(0); age.fill(0);
-  gen = 0; history = [];
+  gen = 0; history = [0]; // one 0-point baseline so the sparkline shows a flat line at gen 0
   instancesDirty = true; sparkDirty = true;
   recount();
 }
@@ -266,7 +267,8 @@ function drawSpark() {
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
   if (history.length < 2) return;
-  const max = Math.max(20, ...history);
+  let max = 20;
+  for (const p of history) if (p > max) max = p;
   sctx.beginPath();
   history.forEach((p, i) => {
     const x = 2 + (i / (history.length - 1)) * (w - 4);
@@ -408,7 +410,7 @@ window.addEventListener('keydown', (e) => {
   // that control, not shortcuts
   // with a modifier held these are browser/OS chords (Ctrl+R reloads, …),
   // not shortcuts
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
@@ -451,6 +453,15 @@ let last = performance.now(), acc = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  // nothing changed since the last frame (paused, no spin, and no pointer
+  // down — a drag orbits the camera, so it must keep rendering) and the
+  // render from last frame is still on screen — skip the redraw so a paused
+  // app doesn't burn GPU/battery re-rendering a static frame
+  const spinning = spinEl.checked && pointers.size === 0;
+  if (!playing && !spinning && pointers.size === 0 && !instancesDirty && !sparkDirty && !(gen !== lastGen || pop !== lastPop)) {
+    requestAnimationFrame(frame);
+    return;
+  }
 
   if (playing) {
     acc += dt * stepsPerSec;
@@ -459,7 +470,7 @@ function frame(now) {
     if (acc >= 1) acc = 0; // don't spiral if tab was backgrounded
   }
 
-  if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
+  if (spinning) group.rotation.y += dt * 0.18;
 
   if (instancesDirty) { updateInstances(); instancesDirty = false; }
   if (sparkDirty) drawSpark(); // clears sparkDirty itself
@@ -480,4 +491,4 @@ buildWorld(+$('res').value); // resolution picked in the panel (362 cells by def
 // firstFrameDrawn) — if setup above throws (e.g. WebGL unavailable), the
 // overlay's error handler in index.html stays visible instead of a blank
 // page, so it isn't removed eagerly here.
-requestAnimationFrame(() => frame(performance.now()));
+requestAnimationFrame(frame); // first frame's `now` arrives from rAF itself
