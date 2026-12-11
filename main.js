@@ -223,7 +223,7 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  // ring buffer capped at HISTORY_MAX samples (see drawSpark for the windowing)
+  // history array capped at HISTORY_MAX samples (see drawSpark for the windowing)
   if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
   sparkDirty = true; // redrawn once per frame, not once per step
 }
@@ -269,15 +269,17 @@ function drawSpark() {
   sparkDirty = false; // drawSpark owns the flag: callers need not clear it
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
-  if (history.length < 2) return;
+  if (history.length < 1) return;
   // history is capped at HISTORY_MAX samples by step(), so it *is* the
-  // window — x stretches it across the full width (a 1-point history draws
-  // nothing, guarded above; the line grows as generations accumulate)
+  // window — x stretches it across the full width (the line grows as
+  // generations accumulate). A single sample (gen 0, just seeded/cleared)
+  // draws as a flat line at its value instead of nothing.
+  const pts = history.length === 1 ? [history[0], history[0]] : history;
   let max = 20;
-  for (const p of history) if (p > max) max = p;
+  for (const p of pts) if (p > max) max = p;
   sctx.beginPath();
-  history.forEach((p, i) => {
-    const x = 2 + (i / (history.length - 1)) * (w - 4);
+  pts.forEach((p, i) => {
+    const x = 2 + (i / (pts.length - 1)) * (w - 4);
     const y = h - 3 - (p / max) * (h - 8);
     i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
   });
@@ -347,6 +349,9 @@ el.addEventListener('pointermove', (e) => {
 const endPointer = (e) => {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
+  // fingers remain: re-baseline the pinch distance on the survivors, else
+  // the next move ratios against a stale pair and the zoom jumps
+  if (pointers.size >= 2) pinchD = pinchDist();
   if (pointers.size === 0 && !dragged) paintAt(e);
 };
 el.addEventListener('pointerup', endPointer);
@@ -355,11 +360,16 @@ el.addEventListener('pointerup', endPointer);
 el.addEventListener('pointercancel', (e) => {
   pointers.delete(e.pointerId);
   dragged = true; // suppress any following up-as-tap until the next pointerdown resets it
-  if (pointers.size === 0) pinchD = 0;
+  if (pointers.size >= 2) pinchD = pinchDist(); // re-baseline on the survivors (see endPointer)
+  else if (pointers.size === 0) pinchD = 0;
 });
 el.addEventListener('wheel', (e) => {
   e.preventDefault();
-  dist = clampDist(dist * Math.exp(e.deltaY * 0.0012));
+  // deltaY units vary by browser/device: pixels (Chrome), lines (Firefox
+  // wheel, ~3/notch), or pages — normalize to pixels so one notch zooms
+  // alike everywhere instead of ~40x slower in line mode
+  const dyPx = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+  dist = clampDist(dist * Math.exp(dyPx * 0.0012));
   viewDirty = true; // zoom moved the camera: the idle-skip must not swallow it
 }, { passive: false });
 

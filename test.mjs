@@ -10,10 +10,13 @@
 //   · for freq >= 2, no two pentagons are edge-adjacent
 //   · every cell ring is a simple (non-self-intersecting) polygon on the sphere
 //   · centers and ring corners lie on the unit sphere
+//   · cell frames are orthonormal and right-handed (u × w = center), so makeBasis in main.js
+//     orients ring-aligned without mirroring
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
 //   · index.html stays consistent with main.js/sim.js (ids, rule presets,
 //     resolution labels, initial slider labels)
+//   · vendored three.js revision matches the version the docs claim
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -252,6 +255,14 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
       assert.ok(Math.abs(dot(u, c.center)) < 1e-12, 'frame u is not tangent');
       assert.ok(Math.abs(dot(w, c.center)) < 1e-12, 'frame w is not tangent');
       assert.ok(Math.abs(dot(u, w)) < 1e-12, 'frame is not orthogonal');
+      // right-handed: main.js builds the basis (u, w, n) via makeBasis, so a
+      // mirrored frame (u × w = −center) would flip every drawn cell without
+      // breaking orthonormality — pin the handedness, not just orthogonality
+      const uxw = cross(u, w);
+      assert.ok(Math.abs(uxw[0] - c.center[0]) < 1e-12 &&
+                Math.abs(uxw[1] - c.center[1]) < 1e-12 &&
+                Math.abs(uxw[2] - c.center[2]) < 1e-12,
+        'frame is left-handed (u × w ≠ center)');
       assert.ok(dot(u, c.poly[0]) > 0, 'frame u does not point at ring corner 0');
       assert.ok(c.radius > 0);
       // spherical half-spaces dot(a × b, p) >= 0 define the convex cell ring
@@ -387,6 +398,17 @@ test('initial slider labels match their values (markup is the source of truth)',
   const densLabel = html.match(/<span id="densityval">([^<]+)<\/span>/);
   assert.ok(dens && densLabel, 'density slider + label present');
   assert.equal(densLabel[1], `${dens[1]}%`);
+});
+
+test('vendored three.js revision matches index.html/README/version comment', async () => {
+  const [threeSrc, html, readme] = await Promise.all([
+    readText('./vendor/three.module.js'), readText('./index.html'), readText('./README.md'),
+  ]);
+  const rev = threeSrc.match(/REVISION = '(\d+)'/);
+  assert.ok(rev, 'sanity: found REVISION in vendored three.module.js');
+  const r = rev[1];
+  assert.ok(html.includes(`three.js r${r} vendored`), `index.html should name vendored three.js r${r}`);
+  assert.ok(readme.includes(`three.js r${r}`), `README should name vendored three.js r${r}`);
 });
 
 test('package.json scripts point at real files', async () => {
