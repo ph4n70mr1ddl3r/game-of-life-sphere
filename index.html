@@ -19,6 +19,10 @@
      canvas is a passive readout and keeps the default behavior */
   canvas { display:block; touch-action:none; }
   canvas#spark { touch-action:auto; }
+  /* the WebGL canvas is tabbable (see main.js) — it needs the same visible
+     focus ring as the panel controls; the negative offset keeps the ring
+     inside the full-viewport canvas instead of clipping at the edges */
+  canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 
   #boot { position:fixed; inset:0; display:grid; place-items:center; z-index:99;
     background:#04060b; color:var(--dim); text-align:center; }

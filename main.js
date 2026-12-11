@@ -106,13 +106,16 @@ function flatPolyGeometry(sides) {
 }
 
 function buildWorld(freq) {
-  // hexMesh and pentMesh share one material — dispose it exactly once.
-  // InstancedMesh.dispose() also releases the instanceMatrix/instanceColor
-  // GPU buffers, which geometry.dispose() does not touch.
+  // hexMesh and pentMesh share one material — collect both meshes' materials
+  // and dispose the set exactly once (either mesh may still be null before
+  // the first build). InstancedMesh.dispose() also releases the
+  // instanceMatrix/instanceColor GPU buffers, which geometry.dispose()
+  // does not touch.
+  const oldMats = new Set();
   for (const o of [hexMesh, pentMesh]) {
-    if (o) { group.remove(o); o.dispose(); o.geometry.dispose(); }
+    if (o) { group.remove(o); o.dispose(); o.geometry.dispose(); oldMats.add(o.material); }
   }
-  if (hexMesh) hexMesh.material.dispose();
+  for (const m of oldMats) m.dispose();
   for (const o of [linesObj, occluder]) {
     if (o) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
   }
@@ -185,6 +188,13 @@ function buildWorld(freq) {
   // cell plane, so they only show through gaps). Each shared edge is emitted
   // once — the same ring corner belongs to 3 cells, so the naive per-cell
   // loop would draw every segment twice (same alpha, just wasted vertices).
+  // Dedup keys on quantized coordinates: buildGoldbergCells' canonical
+  // lattice keys guarantee the same corner has the same coordinates in
+  // every incident cell, so quantizing at 1e7 (far finer than any corner
+  // spacing — freq 20: min edge ~2.5e-2) identifies identical corners
+  // without merging distinct ones. Keying by Vector3 identity would not
+  // dedup at all: main.js spreads each corner into a fresh Vector3 per
+  // cell, so identity never matches across cells.
   const lp = [];
   const seenEdge = new Set();
   const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
@@ -408,11 +418,24 @@ function paintAt(e) {
   // a cell on the far side — intersectObjects returns hits sorted by distance
   // (three r170) and we only accept hits nearer than `dist` (the camera's
   // distance to the origin), i.e. the near hemisphere; the fallback below
-  // then picks the nearest front cell.
+  // then picks the nearest front cell. All three guards matter: the material
+  // is FrontSide (the default), so back-facing triangles never intersect —
+  // hits[0] can only be back-facing when the click is on a cell exactly at
+  // the limb. There the limb cell is edge-on to the ray (face normal
+  // perpendicular to it) and its zero-area hit is not a reliable "aimed at
+  // this cell" signal, so limb clicks fall to the fallback below, which is
+  // guarded by a perpendicular-distance tolerance instead.
   const hits = raycaster.intersectObjects([hexMesh, pentMesh]);
-  const hit = hits.length ? hits[0] : null;
+  let hit = hits.length ? hits[0] : null;
+  if (hit) {
+    if (hit.face?.normal == null || hit.instanceId == null) hit = null;
+    else {
+      _nrm.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+      if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // back-facing-or-limb: let the fallback decide
+    }
+  }
   let cellIndex;
-  if (hit && hit.distance < dist && hit.instanceId != null) { // dist = orbit radius: near hemisphere only
+  if (hit && hit.distance < dist) { // dist = orbit radius: near hemisphere only
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the
@@ -455,7 +478,8 @@ function paintAt(e) {
 // After a *mouse* click, return focus to <body>: a clicked button otherwise
 // keeps focus, and the keydown handler below skips BUTTON targets — s/r/→
 // would silently do nothing until the user notices and clicks elsewhere
-// (the canvas isn't focusable, so pointerdown there doesn't clear it either).
+// (clicking the canvas would move focus to it — it is tabbable — but the
+// shortcuts shouldn't depend on where the user happened to click next).
 // Keyboard-activated clicks (detail === 0: Space/Enter on a focused button)
 // keep focus, so the button stays tabbable and Space-repeat keeps working.
 const blurAfterMouseClick = (e) => { if (e.detail > 0) e.currentTarget.blur(); };

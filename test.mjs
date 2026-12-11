@@ -21,7 +21,9 @@
 //     and resolutions, theme-color vs scene background, HISTORY_MAX vs
 //     README, capture-phase boot error handler, mouse-click blur,
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
-//     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas)
+//     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
+//     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
+//     import closure, shared-material disposal, paintAt front-facing guards)
 //   · vendored three.js revision matches the version the docs claim
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -355,13 +357,19 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
         }
       }
 
-      // the drawn radius must respect the fitted cap: it may never exceed
-      // 0.96 × the true inscribed regular-polygon radius. That radius is
+      // the drawn radius must be exactly the smaller of the two fitted caps:
+      // the FIT_R_FRAC (0.92) × mean-circumradius cap — pinned literally below
+      // so a change to the constant fails here, not silently — and FIT_MARGIN
+      // (0.96) × the true inscribed regular-polygon radius. That radius is
       // computed independently here by dense sampling of the ring boundary in
       // gnomonic coordinates (great-circle edges are straight there): at angle
       // th the regular polygon reaches R·cos(π/n)/cos(sector − π/n), where
       // sector is th's offset within its corner-to-corner wedge, so
-      // R ≤ radiusAt(th)·cos(sector − π/n)/cos(π/n).
+      // R ≤ radiusAt(th)·cos(sector − π/n)/cos(π/n). The check is two-sided
+      // (equality within 1e-9 relative) so shrinking either cap — which a
+      // one-sided ≤ would wave through — fails here too; a dense-sampled
+      // fitTrue can only overestimate the true inscribed radius, so a radius
+      // built from the exact fit matches dense sampling to float precision.
       const ring = c.poly.map((p) => {
         const k = 1 / dot(p, c.center);
         return [dot(p, u) * k, dot(p, w) * k];
@@ -391,8 +399,9 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
         const sector = ((th % wedge) + wedge) % wedge;
         fitTrue = Math.min(fitTrue, radiusAt(th) * Math.cos(sector - Math.PI / n) / Math.cos(Math.PI / n));
       }
-      assert.ok(c.radius <= fitTrue * 0.96 + fitTrue * 1e-9,
-        `drawn cell ${i} radius ${c.radius} exceeds the 0.96 fitted cap (true fit ${fitTrue})`);
+      const expectedRadius = Math.min(c.r * 0.92, fitTrue * 0.96);
+      assert.ok(Math.abs(c.radius - expectedRadius) <= expectedRadius * 1e-9,
+        `drawn cell ${i} radius ${c.radius} is not the fitted min(0.92·r, 0.96·fit) = ${expectedRadius} (dense fit ${fitTrue})`);
     }
   });
 }
@@ -595,6 +604,82 @@ test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reac
   assert.ok(main.includes('.tabIndex = 0'), 'canvas made tabbable');
   assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
   assert.ok(main.includes("setAttribute('aria-label'"), 'canvas labelled for AT');
+});
+
+test('fit caps in geodesic.js are pinned (FIT_R_FRAC, FIT_MARGIN)', async () => {
+  // The two drawn-cell fit caps: changing either silently shrinks or grows
+  // every drawn cell. The dense-sampling equality check inside the topology
+  // invariants already pins their *effect* on the radius; this pins the
+  // literals so a constant change fails loudly here even where the other
+  // cap binds (where the radius can't tell which one moved).
+  const geo = await readText('./geodesic.js');
+  assert.ok(geo.includes('const FIT_R_FRAC = 0.92;'), 'FIT_R_FRAC pinned at 0.92');
+  assert.ok(geo.includes('const FIT_MARGIN = 0.96;'), 'FIT_MARGIN pinned at 0.96');
+});
+
+test('vendored addon import closure is complete (transitive relative imports)', async () => {
+  // main.js imports four addons directly, but the bloom chain's second level
+  // (EffectComposer → ShaderPass/Pass/MaskPass, UnrealBloomPass →
+  // LuminosityHighPassShader) carries its own relative imports. A missing
+  // second-level file breaks the page at runtime with no local signal, so
+  // walk the closure from main.js's imports through every relative import.
+  const main = await readText('./main.js');
+  const seeds = [...main.matchAll(/from 'three\/addons\/([^']+)'/g)].map((m) => m[1]);
+  assert.ok(seeds.length >= 4, 'sanity: found the direct addon imports');
+  const seen = new Set();
+  const queue = seeds.map((p) => new URL(`./vendor/jsm/${p}`, import.meta.url));
+  while (queue.length) {
+    const url = queue.pop();
+    if (seen.has(url.href)) continue;
+    seen.add(url.href);
+    assert.ok(existsSync(url), `vendored file exists: ${url.pathname}`);
+    const src = await readFile(url, 'utf8');
+    for (const rel of src.matchAll(/(?:from|import) '(\.[^']+)'/g)) {
+      queue.push(new URL(rel[1], url));
+    }
+  }
+  // the closure must actually reach the second level the README names, not
+  // stop at the four direct imports (that would make the walk vacuous)
+  assert.ok([...seen].some((h) => h.endsWith('/Pass.js')), 'closure reaches Pass.js');
+  assert.ok([...seen].some((h) => h.endsWith('/CopyShader.js')), 'closure reaches CopyShader.js');
+  assert.ok([...seen].some((h) => h.endsWith('/LuminosityHighPassShader.js')),
+    'closure reaches LuminosityHighPassShader.js');
+});
+
+test('tabbable canvas has a visible focus ring (CSS in index.html)', async () => {
+  // main.js makes the WebGL canvas tabbable, but a focusable element with
+  // no :focus-visible style is invisible to keyboard users — the ring is
+  // the whole point of tabIndex. Pin the stylesheet rule here.
+  const html = await readText('./index.html');
+  assert.ok(/canvas:focus-visible \{[^}]*outline:/.test(html),
+    'stylesheet gives the tabbable canvas a visible focus outline');
+});
+
+test('buildWorld disposes the shared cell material from either mesh', async () => {
+  // hexMesh/pentMesh share one material. Disposing via hexMesh?.material
+  // alone leaks it when hexMesh is null but pentMesh exists (freq 1 builds
+  // pentagons only); collecting from both meshes and disposing the set
+  // exactly once covers every rebuild path.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('for (const m of oldMats) m.dispose();'), 'shared material disposed once, from the collected set');
+  assert.ok(main.includes('oldMats.add(o.material)'), 'materials collected from both instanced meshes');
+  assert.ok(!main.includes('hexMesh.material.dispose()'), 'no hexMesh-only material disposal (leaks on the pentMesh-only path)');
+});
+
+test('paintAt rejects back-facing/limb hits (static pin; behavior needs a browser)', async () => {
+  // paintAt itself needs DOM/WebGL, so it cannot run under node --test; pin
+  // its three front-hemisphere guards statically instead (the same style as
+  // the other markup-consistency tests): a hit must carry a face normal and
+  // an instanceId, the world-space face normal must face the ray
+  // (dot < -1e-6, i.e. not back-facing and not exactly at the limb), and the
+  // hit must be nearer than the orbit distance. Dropping any one re-opens
+  // the far-side/limb toggle the fallback's tolerance is meant to govern.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('hit.face?.normal == null'), 'face-normal guard present');
+  assert.ok(main.includes('hit.instanceId == null'), 'instanceId guard present');
+  assert.ok(main.includes('transformDirection(hit.object.matrixWorld)'), 'face normal lifted to world space');
+  assert.ok(main.includes('_nrm.dot(raycaster.ray.direction) >= -1e-6'), 'front-facing threshold pinned');
+  assert.ok(main.includes('if (hit && hit.distance < dist)'), 'near-hemisphere distance guard pinned');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {

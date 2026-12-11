@@ -15,8 +15,9 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 // Drawn-cell fit caps (see the fit computation in buildGoldbergCells): the flat
 // cell is never wider than FIT_R_FRAC× the mean circumradius, nor wider than
-// FIT_MARGIN× the true inscribed regular-polygon radius. test.mjs pins
-// FIT_MARGIN independently by dense sampling.
+// FIT_MARGIN× the true inscribed regular-polygon radius. test.mjs pins both
+// caps — the literals here and the fitted radius by dense sampling — so
+// changing either is a deliberate, test-breaking act.
 const FIT_R_FRAC = 0.92;
 const FIT_MARGIN = 0.96;
 
