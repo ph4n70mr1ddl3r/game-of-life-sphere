@@ -9,4 +9,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # npm test only imports geodesic.js/sim.js; syntax-check main.js too
+      # (node --check parses ESM without executing it, so the missing DOM/
+      # WebGL environment doesn't matter)
+      - run: node --check main.js && node --check sim.js && node --check geodesic.js
       - run: npm test

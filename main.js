@@ -259,8 +259,7 @@ function sizeSpark() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   const w = Math.max(1, Math.round(spark.clientWidth * dpr));
   const h = Math.max(1, Math.round(spark.clientHeight * dpr));
-  if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; }
-  drawSpark();
+  if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; drawSpark(); }
 }
 function drawSpark() {
   sparkDirty = false;
@@ -430,10 +429,14 @@ function onResize() {
 window.addEventListener('resize', onResize);
 
 // initial control values come from the markup (single source of truth): the
-// slider positions, not literals duplicated here. Auto-rotate also honours
-// prefers-reduced-motion — a system setting, applied once at startup.
+// slider positions drive both the state and their labels, so editing a
+// `value=` in the markup never leaves a stale label behind. Auto-rotate also
+// honours prefers-reduced-motion — a system setting, applied once at startup.
 stepsPerSec = +$('speed').value;
 density = +$('density').value / 100;
+$('speedval').textContent = stepsPerSec + '/s';
+$('densityval').textContent = $('density').value + '%';
+$('play').textContent = playing ? 'Pause' : 'Play';
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) spinEl.checked = false;
 
 // ---------------- main loop ----------------
