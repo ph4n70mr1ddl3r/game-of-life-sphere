@@ -144,7 +144,9 @@ function buildWorld(freq) {
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
-  for (const mesh of [hexMesh, pentMesh]) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  // instanceColor is null until setColorAt runs, so a zero-count mesh
+  // (freq 1 would be all pentagons) has none to mark dynamic
+  for (const mesh of [hexMesh, pentMesh]) mesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
   for (const c of cells) {
     _s.set(c.radius, c.radius, 1);
     _m.compose(c.n, c.quat, _s); // flat on the sphere, no height
@@ -410,9 +412,9 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
-  if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
-  else if (e.key === 'ArrowRight' || e.key === 's') step();
-  else if (e.key === 'r') randomize();
+  if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
+  else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 's') step();
+  else if (e.key.toLowerCase() === 'r') randomize();
 });
 
 function onResize() {
