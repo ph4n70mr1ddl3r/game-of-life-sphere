@@ -4,11 +4,16 @@ permissions: contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 20 is the declared floor (`engines` in package.json); 22 is the
+        # current LTS line — `node --test` behavior differs between them
+        node: [20, 22]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       # npm test only imports geodesic.js/sim.js; syntax-check main.js too
       # (node --check parses ESM without executing it, so the missing DOM/
       # WebGL environment doesn't matter)

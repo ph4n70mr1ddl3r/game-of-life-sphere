@@ -16,6 +16,8 @@ npm test          # structural checks on the polyhedron + simulation rules (Node
 npm start         # python3 -m http.server 8000, then open http://localhost:8000
 ```
 
+With JavaScript disabled the page shows a "JavaScript is required" note on the boot overlay instead of a blank screen.
+
 three.js r170 is vendored locally in `vendor/` — `three.module.js` plus the
 bloom post-processing modules it needs (`EffectComposer`, `RenderPass`,
 `UnrealBloomPass`, `OutputPass` and their shaders), unmodified — so no network
@@ -55,5 +57,5 @@ Auto-rotate defaults to off when your system requests reduced motion.
 - `main.js` — scene, rendering, simulation driver, input
 - `geodesic.js` — pure-math Goldberg polyhedron builder
 - `sim.js` — pure B/S rule parser + generation stepper
-- `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules)
+- `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules, markup consistency)
 - `vendor/` — three.js r170 modules + bloom addons (MIT license in `vendor/LICENSE.md`)

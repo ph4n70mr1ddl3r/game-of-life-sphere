@@ -12,8 +12,11 @@
 //   · centers and ring corners lie on the unit sphere
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
+//   · index.html stays consistent with main.js/sim.js (ids, rule presets,
+//     resolution labels, initial slider labels)
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { buildGoldbergCells } from './geodesic.js';
 import { parseRule, stepGeneration } from './sim.js';
 
@@ -328,3 +331,67 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
     }
   });
 }
+
+// ---------------- markup consistency (index.html <-> main.js/sim.js) ----------------
+// index.html is the source of truth for initial control values and main.js
+// reads its defaults from the DOM, so drift between the two files is a real
+// bug class (a renamed id breaks startup; a wrong cell-count label lies to
+// the user). These checks pin the cross-file contract without a browser.
+
+const readText = async (f) => readFile(new URL(f, import.meta.url), 'utf8');
+
+test('every id main.js looks up exists in index.html', async () => {
+  const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
+  const used = new Set([...main.matchAll(/\$\('([^']+)'\)/g)].map((m) => m[1]));
+  assert.ok(used.size >= 10, 'sanity: id scan found the expected lookups');
+  for (const id of used) assert.ok(html.includes(`id="${id}"`), `main.js uses #${id}, missing from index.html`);
+  // the boot overlay is queried by getElementById, not $()
+  assert.ok(main.includes("getElementById('boot')"));
+  assert.ok(html.includes('id="boot"'));
+});
+
+test('every rule preset in index.html parses', async () => {
+  const html = await readText('./index.html');
+  const rules = [...html.matchAll(/<option value="(B[^"]*)" selected>/g)].map((m) => m[1]);
+  const all = [...html.matchAll(/<option value="(B[^"]*)">/g)].map((m) => m[1]);
+  assert.ok(rules.length >= 1, 'sanity: found the selected rule');
+  assert.equal(new Set(all).size, all.length, 'duplicate rule preset values');
+  for (const r of all) assert.doesNotThrow(() => parseRule(r), `rule preset ${r} does not parse`);
+});
+
+test('resolution labels match the true cell counts', async () => {
+  const html = await readText('./index.html');
+  const resBlock = html.match(/<select id="res">([\s\S]*?)<\/select>/)[1];
+  const opts = [...resBlock.matchAll(/<option value="(\d+)"(?: selected)?>([^<]+)<\/option>/g)];
+  assert.ok(opts.length >= 5, 'sanity: found the resolution options');
+  for (const [, v, label] of opts) {
+    const freq = Number(v);
+    const m = label.match(/— ([0-9,]+) cells$/);
+    assert.ok(m, `resolution label "${label}" should end with "— N cells"`);
+    assert.equal(Number(m[1].replace(/,/g, '')), 10 * freq * freq + 2,
+      `freq ${freq} label claims ${m[1]} cells, true count is ${10 * freq * freq + 2}`);
+  }
+  const selected = resBlock.match(/<option value="(\d+)" selected>/);
+  assert.ok(selected, 'exactly one resolution should be selected');
+  const main = await readText('./main.js');
+  assert.ok(main.includes("buildWorld(+$('res').value)"), 'startup must build the resolution selected in the markup');
+});
+
+test('initial slider labels match their values (markup is the source of truth)', async () => {
+  const html = await readText('./index.html');
+  const speed = html.match(/<input id="speed"[^>]*value="(\d+)"/);
+  const speedLabel = html.match(/<span id="speedval">([^<]+)<\/span>/);
+  assert.ok(speed && speedLabel, 'speed slider + label present');
+  assert.equal(speedLabel[1], `${speed[1]}/s`);
+  const dens = html.match(/<input id="density"[^>]*value="(\d+)"/);
+  const densLabel = html.match(/<span id="densityval">([^<]+)<\/span>/);
+  assert.ok(dens && densLabel, 'density slider + label present');
+  assert.equal(densLabel[1], `${dens[1]}%`);
+});
+
+test('package.json scripts point at real files', async () => {
+  const pkg = JSON.parse(await readText('./package.json'));
+  assert.equal(pkg.scripts.test, 'node --test test.mjs');
+  await assert.doesNotReject(readText('./test.mjs'));
+  assert.match(pkg.scripts.start, /http\.server/);
+});

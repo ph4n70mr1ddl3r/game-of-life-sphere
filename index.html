@@ -75,6 +75,7 @@
       <div class="bsub">loading renderer…</div>
       <div class="bhint">If this message stays, serve the folder over HTTP:<br>
         <code>python3 -m http.server 8000</code> → <code>http://localhost:8000</code></div>
+      <noscript><div class="bhint" style="margin-top:12px">JavaScript is required — enable it to run the simulation.</div></noscript>
     </div>
   </div>
 
@@ -129,7 +130,7 @@
   <script>
     window.addEventListener('error', function () {
       var b = document.getElementById('boot');
-      if (b) b.querySelector('.bsub').textContent = 'failed to load — serve over HTTP (see below); see console for details';
+      if (b) b.querySelector('.bsub').textContent = 'failed to load — see console for details';
     });
   </script>
   <script type="module" src="./main.js"></script>

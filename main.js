@@ -282,7 +282,11 @@ function drawSpark() {
     i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
   });
   sctx.strokeStyle = '#6fd8ff';
-  sctx.lineWidth = 1.5 * (spark.width / (spark.clientWidth || spark.width));
+  // scale by the backing-store ratio so the line stays 1.5 CSS px at any
+  // pixel ratio; when the panel is collapsed (clientWidth 0) this would be
+  // Infinity, which the canvas silently ignores — fall back to 1.5 instead
+  const cw = spark.clientWidth;
+  sctx.lineWidth = cw > 0 ? 1.5 * (spark.width / cw) : 1.5;
   sctx.stroke();
   sctx.lineTo(w - 2, h);
   sctx.lineTo(2, h);
@@ -312,6 +316,9 @@ const pinchDist = () => {
 };
 
 el.addEventListener('pointerdown', (e) => {
+  // a failed capture must not abort the handler (the pointer would never be
+  // tracked, so the following move/up — including tap-to-toggle — would
+  // silently do nothing); tracking proceeds without capture
   try { el.setPointerCapture(e.pointerId); } catch { /* already released */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) { downX = e.clientX; downY = e.clientY; dragged = false; }
