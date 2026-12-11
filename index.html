@@ -53,7 +53,7 @@
   #panel input[type=range] { accent-color:var(--accent); height:18px; }
   .chk { display:flex; align-items:center; gap:8px; margin-top:10px !important; }
   .chk input { accent-color:var(--accent); }
-  .hint { position:fixed; right:16px; bottom:12px; z-index:10; font-size:11px; color:#5f6f92; }
+  .hint { position:fixed; right:16px; bottom:12px; z-index:10; font-size:11px; color:var(--dim); }
   .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
     overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
   @media (max-width:520px) { #panel { width:calc(100vw - 28px); } .hint { display:none; } }
@@ -83,7 +83,7 @@
       (plus the 12 pentagons geometry demands).</div>
     <p class="visually-hidden" id="cellhint">Keyboard: Tab to the controls — Space play/pause, S or → step, R reseed. To toggle a cell, click it (or tap it on touch).</p>
     <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
-    <canvas id="spark" role="img" aria-label="Population over the last generations"></canvas>
+    <canvas id="spark" role="img" aria-label="Population over the last generations" aria-describedby="cellhint"></canvas>
     <div class="row">
       <button id="play">Pause</button>
       <button id="step">Step</button>

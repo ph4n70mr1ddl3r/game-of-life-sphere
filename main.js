@@ -262,7 +262,7 @@ function sizeSpark() {
   if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; drawSpark(); }
 }
 function drawSpark() {
-  sparkDirty = false;
+  sparkDirty = false; // drawSpark owns the flag: callers need not clear it
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
   if (history.length < 2) return;
@@ -462,7 +462,7 @@ function frame(now) {
   if (spinEl.checked && pointers.size === 0) group.rotation.y += dt * 0.18;
 
   if (instancesDirty) { updateInstances(); instancesDirty = false; }
-  if (sparkDirty) { drawSpark(); sparkDirty = false; }
+  if (sparkDirty) drawSpark(); // clears sparkDirty itself
   updateCamera();
   composer.render();
   if (!firstFrameDrawn) {

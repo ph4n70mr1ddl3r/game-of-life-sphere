@@ -22,6 +22,10 @@ test('parseRule parses B/S counts, including empty sides', () => {
   assert.deepEqual(parseRule('B2/S34'), { B: new Set([2]), S: new Set([3, 4]) });
   assert.deepEqual(parseRule('B2/S'), { B: new Set([2]), S: new Set() });
   assert.deepEqual(parseRule('B/S0'), { B: new Set(), S: new Set([0]) });
+  // duplicated digits collapse in the Set — harmless, and pinned so a future
+  // strictness change is deliberate rather than accidental
+  assert.deepEqual(parseRule('B22/S334'), { B: new Set([2]), S: new Set([3, 4]) });
+  assert.deepEqual(parseRule('B/S'), { B: new Set(), S: new Set() });
 });
 
 test('parseRule rejects malformed rules', () => {
