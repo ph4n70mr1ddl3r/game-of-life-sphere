@@ -12,7 +12,7 @@ so every cell is edge-adjacent to exactly 6 others — or 5 if it's a pentagon.
 ES modules need to be served over HTTP (any static server works):
 
 ```sh
-npm test          # structural checks on the polyhedron + simulation rules
+npm test          # structural checks on the polyhedron + simulation rules (Node ≥20)
 npm start         # python3 -m http.server 8000, then open http://localhost:8000
 ```
 
@@ -20,15 +20,19 @@ three.js r170 is vendored locally in `vendor/` — `three.module.js` plus the
 bloom post-processing modules it needs (`EffectComposer`, `RenderPass`,
 `UnrealBloomPass`, `OutputPass` and their shaders), unmodified — so no network
 access is needed at runtime. Its MIT license is in `vendor/LICENSE.md`.
+To upgrade, replace `vendor/three.module.js` and `vendor/jsm/` with the new
+release's files and re-check that every `three/addons/` import in `main.js`
+still resolves (the bloom chain pulls in `Pass`, `ShaderPass`, `MaskPass`
+and the `Copy`/`LuminosityHighPass`/`Output` shaders).
 
 ## Controls
 
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
 - **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
   nearest one, so seams are clickable too)
-- **space** play/pause · **s / →** single step · **r** reseed (shortcuts pause while a
-  panel control has focus, so Space on a focused button activates just that button)
-- Panel: rule presets, speed (1–60 steps/s), seed density, sphere resolution (162–4002 cells)
+- **space** play/pause · **s / →** single step · **r** reseed (shortcuts are suspended
+  while a panel control has focus, so Space on a focused button activates just that button)
+- Panel: rule presets, speed (1–60 steps/s), seed density (applied on Reseed), sphere resolution (162–4002 cells)
 
 ## Rules
 

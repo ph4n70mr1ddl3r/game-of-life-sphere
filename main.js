@@ -66,7 +66,7 @@ let playing = true, stepsPerSec = 0, density = 0;
 // The sparkline redraw is likewise deferred to the next frame (sparkDirty,
 // cleared by drawSpark itself), so a burst of steps within one frame
 // redraws it once, not once per step.
-let instancesDirty = true, sparkDirty = true;
+let instancesDirty = true, sparkDirty = true, viewDirty = true;
 
 let rule = parseRule($('rule').value);
 const HISTORY_MAX = 140; // sparkline window, in generations
@@ -136,6 +136,9 @@ function buildWorld(freq) {
   // placement never changes after this: write each instance matrix exactly
   // once (StaticDrawUsage, the default) and only rewrite colors as the
   // sim evolves (DynamicDrawUsage, set below)
+  // setColorAt once per instance so instanceColor exists (and can be marked
+  // dynamic + flagged for upload) before updateInstances() runs below;
+  // updateInstances() immediately overwrites these with the real colors
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
@@ -221,7 +224,8 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  if (history.length > HISTORY_MAX) history.shift();
+  // ring buffer capped at HISTORY_MAX samples (see drawSpark for the windowing)
+  if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
   sparkDirty = true; // redrawn once per frame, not once per step
 }
 
@@ -267,6 +271,9 @@ function drawSpark() {
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
   if (history.length < 2) return;
+  // history is capped at HISTORY_MAX samples by step(), so it *is* the
+  // window — x stretches it across the full width (a 1-point history draws
+  // nothing, guarded above; the line grows as generations accumulate)
   let max = 20;
   for (const p of history) if (p > max) max = p;
   sctx.beginPath();
@@ -287,18 +294,26 @@ function drawSpark() {
 
 // ---------------- orbit controls (custom, no addons) ----------------
 let theta = 0.9, phi = 1.05, dist = 3.0;
+const clampDist = (d) => Math.max(1.6, Math.min(8, d)); // shared pinch/wheel zoom bounds
 const pointers = new Map();
 let downX = 0, downY = 0, dragged = false, pinchD = 0;
 const el = renderer.domElement;
 el.style.touchAction = 'none';
 
+// distance between the first two tracked pointers (pinch zoom); avoids
+// allocating an array of all pointers on every move event
 const pinchDist = () => {
-  const v = [...pointers.values()];
-  return Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
+  let ax = 0, ay = 0, seen = 0;
+  for (const p of pointers.values()) {
+    if (seen === 0) { ax = p.x; ay = p.y; }
+    else return Math.hypot(p.x - ax, p.y - ay);
+    seen++;
+  }
+  return 0;
 };
 
 el.addEventListener('pointerdown', (e) => {
-  el.setPointerCapture(e.pointerId);
+  try { el.setPointerCapture(e.pointerId); } catch { /* already released */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) { downX = e.clientX; downY = e.clientY; dragged = false; }
   else if (pointers.size === 2) { pinchD = pinchDist(); dragged = true; }
@@ -309,12 +324,16 @@ el.addEventListener('pointermove', (e) => {
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size === 1) {
-    if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 6) dragged = true;
+    // 6px click-vs-drag threshold, but never smaller than the screen size of
+    // a cell radius at the current zoom — a tap that drifts a few px rotating
+    // the sphere would otherwise paint a cell far from the down point
+    const cellPx = (N ? 2 * cells[0].r : 0.3) * innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist);
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
     theta -= dx * 0.005;
     phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
   } else if (pointers.size === 2) {
     const d = pinchDist();
-    if (d > 0 && pinchD > 0) dist = Math.max(1.6, Math.min(8, dist * pinchD / d));
+    if (d > 0 && pinchD > 0) dist = clampDist(dist * pinchD / d);
     pinchD = d;
   }
 });
@@ -324,10 +343,10 @@ const endPointer = (e) => {
   if (pointers.size === 0 && !dragged) paintAt(e);
 };
 el.addEventListener('pointerup', endPointer);
-el.addEventListener('pointercancel', (e) => pointers.delete(e.pointerId));
+el.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); dragged = false; if (pointers.size === 0) pinchD = 0; });
 el.addEventListener('wheel', (e) => {
   e.preventDefault();
-  dist = Math.max(1.6, Math.min(8, dist * Math.exp(e.deltaY * 0.0012)));
+  dist = clampDist(dist * Math.exp(e.deltaY * 0.0012));
 }, { passive: false });
 
 function updateCamera() {
@@ -344,14 +363,14 @@ function paintAt(e) {
   raycaster.setFromCamera(ndc, camera);
   // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
   // so a click aimed at a seam between cells must not fall through and toggle
-  // a cell on the far side — raycaster.intersectObjects returns hits sorted
-  // by distance (verified in three r170) and we only accept hits nearer than
-  // `dist` (the camera's distance to the origin), i.e. the near hemisphere;
-  // the fallback below then picks the nearest front cell.
-  const hit = raycaster.intersectObject(hexMesh).concat(raycaster.intersectObject(pentMesh))
-    .sort((a, b) => a.distance - b.distance)[0];
+  // a cell on the far side — intersectObjects returns hits sorted by distance
+  // (three r170) and we only accept hits nearer than `dist` (the camera's
+  // distance to the origin), i.e. the near hemisphere; the fallback below
+  // then picks the nearest front cell.
+  const hits = raycaster.intersectObjects([hexMesh, pentMesh]);
+  const hit = hits.length ? hits[0] : null;
   let cellIndex;
-  if (hit && hit.distance < dist) { // dist = orbit radius: near hemisphere only
+  if (hit && hit.distance < dist && hit.instanceId != null) { // dist = orbit radius: near hemisphere only
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the
@@ -373,15 +392,17 @@ function paintAt(e) {
       _rel.subVectors(_P, O);
       const along = _rel.dot(D);
       if (along <= 0) continue;
-      const d = _rel.addScaledVector(D, -along).length();
-      if (d < best) { best = d; cellIndex = i; }
+      const d2 = _rel.lengthSq() - along * along; // perpendicular distance² (D is unit)
+      if (d2 < best) { best = d2; cellIndex = i; }
     }
-    if (cellIndex < 0 || best > 2 * cells[cellIndex].r) return;
+    if (cellIndex < 0) return;
+    const tol = 2 * cells[cellIndex].r;
+    if (best > tol * tol) return;
   }
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
+  pop += alive[cellIndex] ? 1 : -1; // only this cell changed
   instancesDirty = true;
-  recount();
 }
 
 // ---------------- UI wiring ----------------
@@ -407,15 +428,15 @@ window.addEventListener('keydown', (e) => {
   // skip while any control has focus: Space on a focused button would both
   // re-trigger the button (native activation) and call this handler, toggling
   // play twice; and letters pressed while a select/range is focused are for
-  // that control, not shortcuts
+  // that control, not shortcuts (so panel "Reseed" = press R)
   // with a modifier held these are browser/OS chords (Ctrl+R reloads, …),
   // not shortcuts
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
-  else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 's') step();
-  else if (e.key.toLowerCase() === 'r') randomize();
+  else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();
+  else if (e.key === 'r' || e.key === 'R') randomize();
 });
 
 function onResize() {
@@ -427,6 +448,7 @@ function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
+  viewDirty = true; // even while paused, the resized frame must be redrawn once
 }
 window.addEventListener('resize', onResize);
 
@@ -458,7 +480,7 @@ function frame(now) {
   // render from last frame is still on screen — skip the redraw so a paused
   // app doesn't burn GPU/battery re-rendering a static frame
   const spinning = spinEl.checked && pointers.size === 0;
-  if (!playing && !spinning && pointers.size === 0 && !instancesDirty && !sparkDirty && !(gen !== lastGen || pop !== lastPop)) {
+  if (!playing && !spinning && pointers.size === 0 && !instancesDirty && !sparkDirty && !viewDirty && !(gen !== lastGen || pop !== lastPop)) {
     requestAnimationFrame(frame);
     return;
   }
@@ -474,6 +496,7 @@ function frame(now) {
 
   if (instancesDirty) { updateInstances(); instancesDirty = false; }
   if (sparkDirty) drawSpark(); // clears sparkDirty itself
+  viewDirty = false;
   updateCamera();
   composer.render();
   if (!firstFrameDrawn) {
