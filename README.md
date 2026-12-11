@@ -45,7 +45,8 @@ Cells are flat: they simply brighten when alive — aqua → blue → violet as 
 darken when dead. Nothing pops out of the surface.
 The sparkline tracks population over the last ~140 generations. When paused
 with auto-rotate off, rendering stops too (idle frames are skipped) until
-something changes.
+something changes — a step, a click, a resize, or a camera move (drag, pinch,
+or wheel zoom all repaint).
 Auto-rotate defaults to off when your system requests reduced motion.
 
 ## Files

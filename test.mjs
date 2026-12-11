@@ -1,4 +1,5 @@
 // Unit tests for geodesic.js + sim.js — run with `npm test` (no dependencies).
+// (Header list below is the full invariant catalog; keep it in sync when adding checks.)
 // Verifies the structural invariants of the Goldberg polyhedron builder, and
 // the pure simulation rules (parseRule / stepGeneration):
 //   · cell count is exactly 10·freq² + 2
@@ -29,7 +30,7 @@ test('parseRule parses B/S counts, including empty sides', () => {
 });
 
 test('parseRule rejects malformed rules', () => {
-  for (const bad of ['', 'B2S34', 'b2/s34', 'B9/S0', 'B2/s34', '2/34', 'B2/S34 ']) {
+  for (const bad of ['', 'B2S34', 'b2/s34', 'B9/S0', 'B2/s34', '2/34', 'B2/S34 ', ' B2/S34', 'B2/S34\n', 'B/S0x']) {
     assert.throws(() => parseRule(bad), /bad rule/, `should reject ${JSON.stringify(bad)}`);
   }
 });
@@ -191,11 +192,13 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
       }
     }
 
-    // manifold: every ring corner is shared by exactly 3 cells (dual face centers)
+    // manifold: every ring corner is shared by exactly 3 cells (dual face centers).
+    // Quantized keys, same 1e7 scale as geodesic.js dedup (and main.js seam keys):
+    // exact floats would split a corner whose copies differ by an ulp.
     const cornerUse = new Map();
     for (const c of cells)
       for (const p of c.poly) {
-        const k = p.map((x) => Math.round(x * 1e9)).join(',');
+        const k = p.map((x) => Math.round(x * 1e7)).join(',');
         cornerUse.set(k, (cornerUse.get(k) || 0) + 1);
       }
     for (const [k, uses] of cornerUse) assert.equal(uses, 3, `corner ${k} shared by ${uses} cells`);
@@ -264,6 +267,22 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
             c.center[0] + Math.cos(th) * rr * u[0] + Math.sin(th) * rr * w[0],
             c.center[1] + Math.cos(th) * rr * u[1] + Math.sin(th) * rr * w[1],
             c.center[2] + Math.cos(th) * rr * u[2] + Math.sin(th) * rr * w[2],
+          ]);
+        }
+      }
+
+      // dense boundary containment: corners and midpoints alone do not prove
+      // the whole drawn edge stays inside — sample the drawn polygon boundary
+      // (t along each edge) against every spherical half-space of the true cell
+      for (let k = 0; k < n; k++) {
+        const th1 = (k / n) * 2 * Math.PI, th2 = ((k + 1) / n) * 2 * Math.PI;
+        for (const t of [0.25, 0.5, 0.75]) {
+          const x = Math.cos(th1) * c.radius + (Math.cos(th2) - Math.cos(th1)) * c.radius * t;
+          const y = Math.sin(th1) * c.radius + (Math.sin(th2) - Math.sin(th1)) * c.radius * t;
+          inside([
+            c.center[0] + x * u[0] + y * w[0],
+            c.center[1] + x * u[1] + y * w[1],
+            c.center[2] + x * u[2] + y * w[2],
           ]);
         }
       }

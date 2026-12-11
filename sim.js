@@ -3,7 +3,7 @@
 // No DOM, no three.js, no dependencies.
 
 /**
- * Parse a B…/S… rule string into two Sets of neighbor counts.
+ * Parse a B…/S… rule string into two Sets of neighbor counts (0–8 each).
  * Both counts may be empty (e.g. "B2/S" for Seeds: nothing ever survives).
  * @param {string} s e.g. "B2/S34"
  * @returns {{ B: Set<number>, S: Set<number> }}
@@ -17,8 +17,8 @@ export function parseRule(s) {
 /**
  * Advance one generation in place.
  * `alive`, `age`, and `scratch` are Uint8Array/Uint16Array views of length N;
- * `cells` supplies `neighbors` per index. Ages clamp at 0xffff (before the
- * Uint16 would wrap newborn-bright) and reset to 0 on death — visually they
+ * `cells` supplies `neighbors` per index. Ages clamp at 0xffff (so the
+ * Uint16 never wraps newborn-bright) and reset to 0 on death — visually they
  * saturate far earlier (main.js maps age >= 22 to the oldest color); a click-seeded
  * live cell starts at age 1 (see main.js), newborns enter at age 1.
  * @returns {number} the new live-cell population

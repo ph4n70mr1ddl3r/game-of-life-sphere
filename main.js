@@ -167,8 +167,7 @@ function buildWorld(freq) {
   // faint cell borders in the seams (r=0.995 shell, between occluder and
   // cell plane, so they only show through gaps). Each shared edge is emitted
   // once — the same ring corner belongs to 3 cells, so the naive per-cell
-  // loop would draw every
-  // segment twice (same alpha, just wasted vertices).
+  // loop would draw every segment twice (same alpha, just wasted vertices).
   const lp = [];
   const seenEdge = new Set();
   const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
@@ -331,9 +330,10 @@ el.addEventListener('pointermove', (e) => {
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
     theta -= dx * 0.005;
     phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
+    viewDirty = true; // orbit moved the camera: the idle-skip must not swallow it
   } else if (pointers.size === 2) {
     const d = pinchDist();
-    if (d > 0 && pinchD > 0) dist = clampDist(dist * pinchD / d);
+    if (d > 0 && pinchD > 0) { dist = clampDist(dist * pinchD / d); viewDirty = true; }
     pinchD = d;
   }
 });
@@ -343,10 +343,17 @@ const endPointer = (e) => {
   if (pointers.size === 0 && !dragged) paintAt(e);
 };
 el.addEventListener('pointerup', endPointer);
-el.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); dragged = false; if (pointers.size === 0) pinchD = 0; });
+// a cancelled pointer is gone for good: clear the tap state so its later
+// pointerup (if any) cannot be mistaken for a fresh tap and paint a cell
+el.addEventListener('pointercancel', (e) => {
+  pointers.delete(e.pointerId);
+  dragged = true; // suppress any following up-as-tap until the next pointerdown resets it
+  if (pointers.size === 0) pinchD = 0;
+});
 el.addEventListener('wheel', (e) => {
   e.preventDefault();
   dist = clampDist(dist * Math.exp(e.deltaY * 0.0012));
+  viewDirty = true; // zoom moved the camera: the idle-skip must not swallow it
 }, { passive: false });
 
 function updateCamera() {
@@ -359,6 +366,7 @@ function updateCamera() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function paintAt(e) {
+  updateCamera(); // the click may land before the next frame renders a drag/zoom: never raycast a stale pose
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
@@ -448,7 +456,7 @@ function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
-  viewDirty = true; // even while paused, the resized frame must be redrawn once
+  viewDirty = true; // even while paused, the resized frame must be redrawn once (camera moves set it too — see the orbit/wheel handlers)
 }
 window.addEventListener('resize', onResize);
 
@@ -475,8 +483,8 @@ let last = performance.now(), acc = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  // nothing changed since the last frame (paused, no spin, and no pointer
-  // down — a drag orbits the camera, so it must keep rendering) and the
+  // nothing changed since the last frame (paused, no spin, no pointer
+  // down, no camera move — drag/pinch/wheel set viewDirty) and the
   // render from last frame is still on screen — skip the redraw so a paused
   // app doesn't burn GPU/battery re-rendering a static frame
   const spinning = spinEl.checked && pointers.size === 0;

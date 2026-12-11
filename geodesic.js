@@ -41,12 +41,13 @@ export function buildGoldbergCells(freq) {
     [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
   ];
 
-  // --- subdivide each face into freq^2 small triangles (dedup via string keys) ---
+  // --- subdivide each face into freq^2 small triangles (dedup via quantized keys) ---
   const vmap = new Map();
   const verts = [];
-  // Integer keys: identical points interpolated from different faces can differ in the
-  // last float bits (e.g. a coordinate that is truly 0 computing to +1e-17 vs -1e-17),
-  // so string-rounding is unsafe. Math.round also normalizes -0 -> "0" via String().
+  // Quantized integer keys: identical points interpolated from different faces can
+  // differ in the last float bits (e.g. a coordinate that is truly 0 computing to
+  // +1e-17 vs -1e-17), so exact float keys would split them. Math.round also
+  // normalizes -0 -> "0" via String().
   const addVert = (p) => {
     p = norm(p);
     const key = Math.round(p[0] * 1e7) + ',' + Math.round(p[1] * 1e7) + ',' + Math.round(p[2] * 1e7);
