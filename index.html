@@ -14,7 +14,11 @@
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; overflow:hidden; background:#04060b;
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  canvas { display:block; }
+  /* the WebGL canvas owns touch gestures (orbit/pinch/tap in main.js), so the
+     browser must not swallow them for scrolling/zooming; the sparkline
+     canvas is a passive readout and keeps the default behavior */
+  canvas { display:block; touch-action:none; }
+  canvas#spark { touch-action:auto; }
 
   #boot { position:fixed; inset:0; display:grid; place-items:center; z-index:99;
     background:#04060b; color:var(--dim); text-align:center; }

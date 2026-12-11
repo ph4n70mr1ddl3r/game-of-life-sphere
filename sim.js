@@ -27,8 +27,8 @@ export function parseRule(s) {
  *
  * Counts are passed as bitmasks (see ruleMasks below) rather than the Sets
  * themselves: this loop runs per cell per generation, and `(mask >> cnt) & 1`
- * avoids a Set lookup per cell. main.js caches the masks beside `rule` and
- * rebuilds them when the preset changes.
+ * avoids a Set lookup per cell. main.js caches the masks in `ruleB`/`ruleS`
+ * and rebuilds them when the preset changes.
  */
 export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
   const N = alive.length;

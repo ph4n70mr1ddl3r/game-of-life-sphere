@@ -20,7 +20,8 @@
 //     resolution labels, initial slider labels, exactly-one-selected rules
 //     and resolutions, theme-color vs scene background, HISTORY_MAX vs
 //     README, capture-phase boot error handler, mouse-click blur,
-//     reduced-motion uncheck of auto-rotate, import-map paths resolvable)
+//     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
+//     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas)
 //   · vendored three.js revision matches the version the docs claim
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -560,6 +561,40 @@ test('import map paths resolve and every three/addons import in main.js exists',
       assert.ok(existsSync(t2), `${p} imports missing ${rel[1]}`);
     }
   }
+});
+
+test('seam shells and touch-action stay ordered (occluder < seams < cells)', async () => {
+  // The seam lines must sit strictly between the occluder sphere and the
+  // cell plane (r=1): if the seam radius drifted to 1.0 the lines would
+  // z-fight the flat cells; at/below the occluder they would be hidden.
+  // The seam-key quantization scale (1e7 here, matching main.js) must stay
+  // far finer than the smallest corner spacing (freq 20: min edge ~2.5e-2,
+  // so 1e7 is ~5 orders of margin) — pin the scale so a future
+  // coarsening can't silently merge distinct corners.
+  const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
+  const occ = main.match(/SphereGeometry\((0\.\d+),/);
+  assert.ok(occ, 'occluder sphere radius found');
+  const seam = main.match(/a\.x \* (0\.\d+), a\.y \* \1, a\.z \* \1/);
+  assert.ok(seam, 'seam shell radius found (same factor on x/y/z)');
+  assert.ok(Number(occ[1]) < Number(seam[1]) && Number(seam[1]) < 1,
+    `occluder ${occ[1]} < seams ${seam[1]} < cell plane 1`);
+  assert.ok(main.includes('1e7'), 'seam keys quantized at 1e7 (see header note)');
+  // touch-action:none must also live in the stylesheet so it applies before
+  // main.js runs; the sparkline canvas keeps the default (auto) behavior.
+  assert.ok(/canvas \{[^}]*touch-action:none/.test(html),
+    'stylesheet touch-action:none on canvas (pre-module)');
+  assert.ok(/canvas#spark \{ touch-action:auto/.test(html),
+    'sparkline canvas exempted from touch-action:none');
+});
+
+test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reachable)', async () => {
+  // Without tabIndex the canvas is unreachable by keyboard: Tab lands only
+  // on panel controls, and the global keydown handler skips focused
+  // controls — so Space/s/r/→ would be dead for keyboard-only users.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('.tabIndex = 0'), 'canvas made tabbable');
+  assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
+  assert.ok(main.includes("setAttribute('aria-label'"), 'canvas labelled for AT');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {

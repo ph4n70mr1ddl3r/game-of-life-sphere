@@ -15,6 +15,12 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
+// Tabbable so keyboard users can land focus here and use the shortcuts —
+// without it, Tab stops only on the panel controls and the global keydown
+// handler skips those, leaving keyboard-only users with no play/pause at all.
+renderer.domElement.tabIndex = 0;
+renderer.domElement.setAttribute('role', 'application');
+renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause.');
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -309,6 +315,9 @@ const clampDist = (d) => Math.max(1.6, Math.min(8, d)); // shared pinch/wheel zo
 const pointers = new Map();
 let downX = 0, downY = 0, dragged = false, pinchD = 0;
 const el = renderer.domElement;
+// touch-action:none for this canvas lives in index.html's stylesheet (see
+// the canvas rule there) — it must apply from first paint, before this
+// module runs, or an early touch can be claimed by the browser as a scroll.
 el.style.touchAction = 'none';
 
 // distance between the first two tracked pointers (pinch zoom); avoids
@@ -521,6 +530,14 @@ function updateHud() {
 }
 
 let last = performance.now(), acc = 0;
+// Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The
+// frame loop clamps dt (and drops banked steps), but `last` keeps its old
+// value across the hidden span — re-baseline it here so the first visible
+// frame doesn't see a phantom burst. (The dt clamp already prevents one
+// today; this keeps `acc` honest if the clamp ever changes.)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') last = performance.now();
+});
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
