@@ -58,7 +58,7 @@ let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Arra
 let gen = 0, pop = 0, history = [];
 // defaults are read from the DOM below (after the elements exist), so the
 // markup stays the single source of truth for initial values
-let playing = true, stepsPerSec = 12, density = 0.18;
+let playing = true, stepsPerSec = 0, density = 0;
 // instance matrices/colors only depend on (alive, age), not on the camera, so
 // they only need rewriting when simulation state actually changes — auto-rotate
 // spins the group, which leaves per-instance data untouched
@@ -79,9 +79,11 @@ function flatPolyGeometry(sides) {
 }
 
 function buildWorld(freq) {
-  // hexMesh and pentMesh share one material — dispose it exactly once
+  // hexMesh and pentMesh share one material — dispose it exactly once.
+  // InstancedMesh.dispose() also releases the instanceMatrix/instanceColor
+  // GPU buffers, which geometry.dispose() does not touch.
   for (const o of [hexMesh, pentMesh]) {
-    if (o) { group.remove(o); o.geometry.dispose(); }
+    if (o) { group.remove(o); o.dispose(); o.geometry.dispose(); }
   }
   if (hexMesh) hexMesh.material.dispose();
   for (const o of [linesObj, occluder]) {
@@ -334,28 +336,39 @@ function paintAt(e) {
   // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
   // so a click aimed at a seam between cells must not fall through and toggle
   // a cell on the far side — raycaster.intersectObjects returns hits sorted
-  // by distance (verified in three r170) and we only accept the near
-  // hemisphere; the fallback below then picks the nearest front cell.
+  // by distance (verified in three r170) and we only accept hits nearer than
+  // `dist` (the camera's distance to the origin), i.e. the near hemisphere;
+  // the fallback below then picks the nearest front cell.
   const hit = raycaster.intersectObject(hexMesh).concat(raycaster.intersectObject(pentMesh))
     .sort((a, b) => a.distance - b.distance)[0];
   let cellIndex;
-  if (hit && hit.distance < dist * 2) {
+  if (hit && hit.distance < dist) {
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the
-    // cell whose centre is nearest the ray — the golden-angle dot product is
-    // the cosine of the angle between the ray and each centre, so it picks
-    // the visually nearest front-facing cell, never the far side
-    const ray = raycaster.ray.direction;
-    let best = -Infinity;
+    // front-facing cell whose center the ray passes closest to. Cell centers
+    // are group-local while the ray is world-space (auto-rotate spins the
+    // group), so test in world space: skip far-side cells (outward normal
+    // pointing along the ray), then take the smallest perpendicular distance
+    // from a center to the ray line. Beyond ~2 cell widths the click was on
+    // empty space and should do nothing. (Comparing center directions
+    // instead would always find a "nearby" center somewhere on the sphere —
+    // including the far side — even for clicks on empty space.)
+    group.updateMatrixWorld();
+    const O = raycaster.ray.origin, D = raycaster.ray.direction;
+    const P = new THREE.Vector3(), rel = new THREE.Vector3(), nrm = new THREE.Vector3();
+    let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
-      const d = ray.x * cells[i].n.x + ray.y * cells[i].n.y + ray.z * cells[i].n.z;
-      if (d > best) { best = d; cellIndex = i; }
+      if (D.dot(nrm.copy(cells[i].n).transformDirection(group.matrixWorld)) > 0) continue;
+      P.copy(cells[i].n).applyMatrix4(group.matrixWorld);
+      rel.subVectors(P, O);
+      const along = rel.dot(D);
+      if (along <= 0) continue;
+      const d = rel.addScaledVector(D, -along).length();
+      if (d < best) { best = d; cellIndex = i; }
     }
-    // angle between ray and nearest centre within ~2 cell widths — otherwise
-    // the click was on empty space and should do nothing
-    if (cellIndex < 0 || best < Math.cos(2 * cells[cellIndex].r)) return;
+    if (cellIndex < 0 || best > 2 * cells[cellIndex].r) return;
   }
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
@@ -387,6 +400,9 @@ window.addEventListener('keydown', (e) => {
   // re-trigger the button (native activation) and call this handler, toggling
   // play twice; and letters pressed while a select/range is focused are for
   // that control, not shortcuts
+  // with a modifier held these are browser/OS chords (Ctrl+R reloads, …),
+  // not shortcuts
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space') { e.preventDefault(); $('play').click(); }

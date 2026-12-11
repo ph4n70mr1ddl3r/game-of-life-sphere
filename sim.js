@@ -3,7 +3,7 @@
 // No DOM, no three.js, no dependencies.
 
 /**
- * Parse a B…/S… rule string into two Sets of neighbour counts.
+ * Parse a B…/S… rule string into two Sets of neighbor counts.
  * Both counts may be empty (e.g. "B2/S" for Seeds: nothing ever survives).
  * @param {string} s e.g. "B2/S34"
  * @returns {{ B: Set<number>, S: Set<number> }}
@@ -31,10 +31,7 @@ export function stepGeneration(cells, alive, age, scratch, rule) {
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
     scratch[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
     pop += scratch[i];
-  }
-  for (let i = 0; i < N; i++) {
-    if (scratch[i]) age[i] = Math.min(age[i] + 1, 0xffff);
-    else age[i] = 0;
+    age[i] = scratch[i] ? Math.min(age[i] + 1, 0xffff) : 0;
   }
   alive.set(scratch);
   return pop;

@@ -80,7 +80,7 @@
     <h1>HEXASPHERE</h1>
     <div class="sub">Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons
       (plus the 12 pentagons geometry demands).</div>
-    <p class="visually-hidden" id="cellhint">Keyboard: Tab to the controls — Space play/pause, S step, R reseed. To toggle a cell, click it (or tap it on touch).</p>
+    <p class="visually-hidden" id="cellhint">Keyboard: Tab to the controls — Space play/pause, S or → step, R reseed. To toggle a cell, click it (or tap it on touch).</p>
     <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
     <canvas id="spark" width="232" height="40" role="img" aria-label="Population over the last generations"></canvas>
     <div class="row">
@@ -103,7 +103,7 @@
     <label>Speed <span id="speedval">12/s</span>
       <input id="speed" type="range" min="1" max="60" value="12">
     </label>
-    <label>Density <span id="densityval">18%</span>
+    <label>Seed density <span id="densityval">18%</span>
       <input id="density" type="range" min="2" max="60" value="18">
     </label>
     <label>Resolution
@@ -122,7 +122,7 @@
     <label class="chk"><input id="spin" type="checkbox" checked> auto-rotate</label>
   </div>
 
-  <div class="hint">drag orbit · scroll zoom · click a cell to toggle · space play/pause · s step · r random</div>
+  <div class="hint">drag orbit · scroll zoom · click a cell to toggle · space play/pause · s or → step · r reseed</div>
 
   <script>
     window.addEventListener('error', function () {

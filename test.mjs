@@ -31,24 +31,42 @@ test('parseRule rejects malformed rules', () => {
 });
 
 test('stepGeneration applies B/S, ages survivors, returns population', () => {
-  // 4 cells in a ring (each cell has 6 neighbours on the real sphere; here we
+  // 4 cells in a ring (each cell has 6 neighbors on the real sphere; here we
   // use a small hand-built graph — the stepper only reads `neighbors`)
   const cells = [0, 1, 2, 3].map((i) => ({ neighbors: [0, 1, 2, 3].filter((j) => j !== i) }));
   const alive = new Uint8Array([1, 1, 0, 0]);
   const age = new Uint16Array([5, 1, 0, 0]);
   const scratch = new Uint8Array(4);
 
-  // B2/S34: cells 0,1 have 1 live neighbour (die), cells 2,3 have 2 (born)
+  // B2/S34: cells 0,1 have 1 live neighbor (die), cells 2,3 have 2 (born)
   let pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S34'));
   assert.equal(pop, 2);
   assert.deepEqual([...alive], [0, 0, 1, 1]);
   assert.deepEqual([...age], [0, 0, 1, 1]); // newborns enter at age 1, dead reset to 0
 
-  // Seeds (B2/S): the two live cells have 1 neighbour each (die); the dead
-  // ones have 2 live neighbours (born) — the pair oscillates
+  // Seeds (B2/S): the two live cells have 1 neighbor each (die); the dead
+  // ones have 2 live neighbors (born) — the pair oscillates
   pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S'));
   assert.equal(pop, 2);
   assert.deepEqual([...alive], [1, 1, 0, 0]);
+});
+
+test('stepGeneration applies pentagons (5 neighbors) the same counts', () => {
+  // one pentagon (index 0, five neighbors) surrounded by five hexagons that
+  // are each adjacent to the pentagon and two of the other ring cells — a
+  // minimal stand-in for pentagon birth at exactly 5 live neighbors
+  const cells = [0, 1, 2, 3, 4, 5].map((i) => ({ neighbors:
+    i === 0 ? [1, 2, 3, 4, 5] : [0, 1 + (i % 5), 1 + ((i + 1) % 5)] }));
+  const alive = new Uint8Array([0, 1, 1, 1, 1, 1]);
+  const age = new Uint16Array([0, 1, 1, 1, 1, 1]);
+  const scratch = new Uint8Array(6);
+  // B5/S: the pentagon has 5 live neighbors (born); each ring cell has 3 live
+  // neighbors (the pentagon is dead, the two ring partners live) and nothing
+  // survives under S—
+  const pop = stepGeneration(cells, alive, age, scratch, parseRule('B5/S'));
+  assert.equal(pop, 1);
+  assert.deepEqual([...alive], [1, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...age], [1, 0, 0, 0, 0, 0]);
 });
 
 test('stepGeneration clamps age instead of wrapping the Uint16', () => {
@@ -56,7 +74,7 @@ test('stepGeneration clamps age instead of wrapping the Uint16', () => {
   const alive = new Uint8Array([1]);
   const age = new Uint16Array([0xffff]);
   const scratch = new Uint8Array(1);
-  // B/S0 with no neighbours: the live cell survives forever
+  // B/S0 with no neighbors: the live cell survives forever
   const pop = stepGeneration(cells, alive, age, scratch, parseRule('B/S0'));
   assert.equal(pop, 1);
   assert.equal(age[0], 0xffff); // would be 0 (newborn-bright) if it had wrapped

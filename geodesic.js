@@ -20,8 +20,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
  *                    frame:{u,w} (tangent basis), radius (fitted drawn radius) }]
  * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
  * `frame.u` points at ring corner 0 and `frame.w = center × u`; `radius` is the
- * largest regular ring-aligned polygon that fits inside the cell, capped at
- * 0.96× the fitted radius and at 0.92×r (see the fit computation below).
+ * largest regular ring-aligned polygon that fits inside the cell: the inscribed
+ * fit scaled by 0.96, and never more than 0.92×r (see the fit computation below).
  */
 export function buildGoldbergCells(freq) {
   // non-integer freq would silently corrupt the subdivision loops, so reject it

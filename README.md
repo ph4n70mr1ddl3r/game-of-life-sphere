@@ -22,8 +22,8 @@ so no network access is needed at runtime.
 ## Controls
 
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
-- **click / tap a cell** — toggle it alive/dead (pause first to draw patterns; a click
-  near a cell toggles the nearest one, so seams are clickable too)
+- **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
+  nearest one, so seams are clickable too)
 - **space** play/pause · **s / →** single step · **r** reseed (shortcuts pause while a
   panel control has focus, so Space on a focused button activates just that button)
 - Panel: rule presets, speed (1–60 steps/s), seed density, sphere resolution (162–4002 cells)
