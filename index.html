@@ -58,6 +58,7 @@
     overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
   @media (max-width:520px) { #panel { width:calc(100vw - 28px); } .hint { display:none; } }
 </style>
+<!-- three.js r170 vendored unmodified in vendor/ (MIT: vendor/LICENSE.md) -->
 <script type="importmap">
 {
   "imports": {
@@ -128,7 +129,7 @@
   <script>
     window.addEventListener('error', function () {
       var b = document.getElementById('boot');
-      if (b) b.querySelector('.bsub').textContent = 'failed to load — see hint below / check console';
+      if (b) b.querySelector('.bsub').textContent = 'failed to load — serve over HTTP (see below); see console for details';
     });
   </script>
   <script type="module" src="./main.js"></script>

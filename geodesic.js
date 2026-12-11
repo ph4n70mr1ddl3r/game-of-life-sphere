@@ -16,7 +16,7 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 /**
  * @param {number} freq subdivision frequency (>=1). Cell count = 10*freq^2 + 2.
  * @returns cells: [{ center:[x,y,z], poly:[[x,y,z]...] (ordered ring of corners),
- *                    r (circumradius), neighbors:[indices], pent:boolean,
+ *                    r (mean center-to-corner distance), neighbors:[indices], pent:boolean,
  *                    frame:{u,w} (tangent basis), radius (fitted drawn radius) }]
  * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
  * `frame.u` points at ring corner 0 and `frame.w = center × u`; `radius` is the

@@ -63,15 +63,17 @@ let playing = true, stepsPerSec = 0, density = 0;
 // rewriting when simulation state actually changes — auto-rotate spins the
 // group, which leaves per-instance data untouched. Instance matrices never
 // change after buildWorld, so they are written exactly once there.
-// The sparkline redraw is likewise deferred to the next frame (sparkDirty),
-// so a burst of steps within one frame redraws it once, not once per step.
+// The sparkline redraw is likewise deferred to the next frame (sparkDirty,
+// cleared by drawSpark itself), so a burst of steps within one frame
+// redraws it once, not once per step.
 let instancesDirty = true, sparkDirty = true;
 
 let rule = parseRule($('rule').value);
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
-const _m = new THREE.Matrix4();
+const _m = new THREE.Matrix4(), _b = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3(), _c = new THREE.Color();
 const _P = new THREE.Vector3(), _rel = new THREE.Vector3(), _nrm = new THREE.Vector3();
 
@@ -111,14 +113,6 @@ function buildWorld(freq) {
     radius: c.radius,
     neighbors: c.neighbors,
     pent: c.pent,
-    // per-cell orientation quaternion, precomputed once here: placement is
-    // written once in buildWorld, updateInstances then only rewrites colors
-    quat: new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().makeBasis(
-        new THREE.Vector3(...c.frame.u),
-        new THREE.Vector3(...c.frame.w),
-        new THREE.Vector3(...c.center),
-      )),
   }));
   N = cells.length;
   alive = new Uint8Array(N);
@@ -140,7 +134,8 @@ function buildWorld(freq) {
   hexIdx.forEach((ci, k) => { cells[ci].mesh = hexMesh; cells[ci].local = k; });
   pentIdx.forEach((ci, k) => { cells[ci].mesh = pentMesh; cells[ci].local = k; });
   // placement never changes after this: write each instance matrix exactly
-  // once (default static usage) and only rewrite colors as the sim evolves
+  // once (StaticDrawUsage, the default) and only rewrite colors as the
+  // sim evolves (DynamicDrawUsage, set below)
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
@@ -149,22 +144,27 @@ function buildWorld(freq) {
   for (const mesh of [hexMesh, pentMesh]) mesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
   for (const c of cells) {
     _s.set(c.radius, c.radius, 1);
-    _m.compose(c.n, c.quat, _s); // flat on the sphere, no height
+    // ring-aligned orientation: local +X along frame.u, +Y along frame.w,
+    // +Z along the outward normal; flat on the sphere, no height offset
+    _q.setFromRotationMatrix(_b.makeBasis(c.u, c.w, c.n));
+    _m.compose(c.n, _q, _s);
     c.mesh.setMatrixAt(c.local, _m);
   }
   hexMesh.instanceMatrix.needsUpdate = pentMesh.instanceMatrix.needsUpdate = true;
   group.add(hexMesh, pentMesh);
 
-  // dark inner sphere so you can't see through the gaps
+  // dark inner sphere (r=0.96) so gaps between flat cells don't show the
+  // far side; the cell plane is r=1 and the seam lines sit at r=0.995
   occluder = new THREE.Mesh(
     new THREE.SphereGeometry(0.96, 48, 32),
     new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 1, metalness: 0 }),
   );
   group.add(occluder);
 
-  // faint cell borders in the seams (just below the cell layer, so they only
-  // show through the gaps). Each shared edge is emitted once — the same ring
-  // corner belongs to 3 cells, so the naive per-cell loop would draw every
+  // faint cell borders in the seams (r=0.995 shell, between occluder and
+  // cell plane, so they only show through gaps). Each shared edge is emitted
+  // once — the same ring corner belongs to 3 cells, so the naive per-cell
+  // loop would draw every
   // segment twice (same alpha, just wasted vertices).
   const lp = [];
   const seenEdge = new Set();
@@ -260,7 +260,7 @@ function sizeSpark() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
   const w = Math.max(1, Math.round(spark.clientWidth * dpr));
   const h = Math.max(1, Math.round(spark.clientHeight * dpr));
-  if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; drawSpark(); }
+  if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; sparkDirty = true; } // next frame redraws at the new size
 }
 function drawSpark() {
   sparkDirty = false; // drawSpark owns the flag: callers need not clear it
@@ -351,7 +351,7 @@ function paintAt(e) {
   const hit = raycaster.intersectObject(hexMesh).concat(raycaster.intersectObject(pentMesh))
     .sort((a, b) => a.distance - b.distance)[0];
   let cellIndex;
-  if (hit && hit.distance < dist) {
+  if (hit && hit.distance < dist) { // dist = orbit radius: near hemisphere only
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the

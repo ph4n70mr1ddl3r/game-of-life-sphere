@@ -16,8 +16,10 @@ npm test          # structural checks on the polyhedron + simulation rules
 npm start         # python3 -m http.server 8000, then open http://localhost:8000
 ```
 
-three.js r170 is vendored locally in `vendor/` (with the bloom post-processing addons),
-so no network access is needed at runtime. Its MIT license is in `vendor/LICENSE.md`.
+three.js r170 is vendored locally in `vendor/` — `three.module.js` plus the
+bloom post-processing modules it needs (`EffectComposer`, `RenderPass`,
+`UnrealBloomPass`, `OutputPass` and their shaders), unmodified — so no network
+access is needed at runtime. Its MIT license is in `vendor/LICENSE.md`.
 
 ## Controls
 
@@ -37,7 +39,9 @@ and Coral are included; pentagons just apply the same counts to their 5 neighbor
 
 Cells are flat: they simply brighten when alive — aqua → blue → violet as they age — and
 darken when dead. Nothing pops out of the surface.
-The sparkline tracks population over the last ~140 generations.
+The sparkline tracks population over the last ~140 generations. When paused
+with auto-rotate off, rendering stops too (idle frames are skipped) until
+something changes.
 Auto-rotate defaults to off when your system requests reduced motion.
 
 ## Files
@@ -47,4 +51,4 @@ Auto-rotate defaults to off when your system requests reduced motion.
 - `geodesic.js` — pure-math Goldberg polyhedron builder
 - `sim.js` — pure B/S rule parser + generation stepper
 - `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules)
-- `vendor/` — three.js + postprocessing addons (jsdelivr, r170)
+- `vendor/` — three.js r170 modules + bloom addons (MIT license in `vendor/LICENSE.md`)

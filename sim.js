@@ -18,7 +18,8 @@ export function parseRule(s) {
  * Advance one generation in place.
  * `alive`, `age`, and `scratch` are Uint8Array/Uint16Array views of length N;
  * `cells` supplies `neighbors` per index. Ages clamp at 0xffff (before the
- * Uint16 would wrap newborn-bright) and reset to 0 on death; a click-seeded
+ * Uint16 would wrap newborn-bright) and reset to 0 on death — visually they
+ * saturate far earlier (main.js maps age >= 22 to the oldest color); a click-seeded
  * live cell starts at age 1 (see main.js), newborns enter at age 1.
  * @returns {number} the new live-cell population
  */
