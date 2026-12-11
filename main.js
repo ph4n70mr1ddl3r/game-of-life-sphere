@@ -4,8 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildGoldbergCells } from './geodesic.js';
-
-document.getElementById('boot')?.remove();
+import { parseRule, stepGeneration } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin');
@@ -57,17 +56,14 @@ let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
 let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
 let gen = 0, pop = 0, history = [];
+// defaults are read from the DOM below (after the elements exist), so the
+// markup stays the single source of truth for initial values
 let playing = true, stepsPerSec = 12, density = 0.18;
 // instance matrices/colors only depend on (alive, age), not on the camera, so
 // they only need rewriting when simulation state actually changes — auto-rotate
 // spins the group, which leaves per-instance data untouched
 let instancesDirty = true;
 
-function parseRule(s) {
-  const m = /^B([0-8]*)\/S([0-8]*)$/.exec(s);
-  if (!m) throw new Error('bad rule: ' + s);
-  return { B: new Set([...m[1]].map(Number)), S: new Set([...m[2]].map(Number)) };
-}
 let rule = parseRule($('rule').value);
 
 // flat regular polygon (hexagon/pentagon), lying in the local XY plane
@@ -104,6 +100,14 @@ function buildWorld(freq) {
     radius: c.radius,
     neighbors: c.neighbors,
     pent: c.pent,
+    // per-cell orientation quaternion, precomputed once here because it never
+    // changes — updateInstances then only rebuilds scale + color per cell
+    quat: new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(...c.frame.u),
+        new THREE.Vector3(...c.frame.w),
+        new THREE.Vector3(...c.center),
+      )),
   }));
   N = cells.length;
   alive = new Uint8Array(N);
@@ -139,12 +143,20 @@ function buildWorld(freq) {
   group.add(occluder);
 
   // faint cell borders in the seams (just below the cell layer, so they only
-  // show through the gaps)
+  // show through the gaps). Each shared edge is emitted once — the same ring
+  // corner belongs to 3 cells, so the naive per-cell loop would draw every
+  // segment twice (same alpha, just wasted vertices).
   const lp = [];
+  const seenEdge = new Set();
+  const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
   for (const c of cells) {
     const P = c.poly;
     for (let k = 0; k < P.length; k++) {
       const a = P[k], b = P[(k + 1) % P.length];
+      const ka = vkey(a), kb = vkey(b);
+      const ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+      if (seenEdge.has(ek)) continue;
+      seenEdge.add(ek);
       lp.push(a.x * 0.995, a.y * 0.995, a.z * 0.995, b.x * 0.995, b.y * 0.995, b.z * 0.995);
     }
   }
@@ -183,22 +195,10 @@ function recount() {
 }
 
 function step() {
-  for (let i = 0; i < N; i++) {
-    const nb = cells[i].neighbors;
-    let cnt = 0;
-    for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
-    scratch[i] = alive[i] ? (rule.S.has(cnt) ? 1 : 0) : (rule.B.has(cnt) ? 1 : 0);
-  }
-  for (let i = 0; i < N; i++) {
-    // clamp before the Uint16Array wraps: a wrapped age would render an ancient
-    // cell as a newborn (age 0 reads as the brightest aqua)
-    if (scratch[i]) age[i] = Math.min(age[i] + 1, 0xffff);
-    else age[i] = 0;
-  }
-  alive.set(scratch);
+  // the pure stepper (sim.js): advances alive/age in place, returns the count
+  pop = stepGeneration(cells, alive, age, scratch, rule);
   gen++;
   instancesDirty = true;
-  recount();
   history.push(pop);
   if (history.length > 140) history.shift();
   drawSpark();
@@ -207,8 +207,8 @@ function step() {
 // ---------------- per-instance visuals ----------------
 // cells are flat polygons lying directly on the sphere; liveness is conveyed
 // by brightness alone (dark dead → bright aqua newborn → violet elder)
-const _m = new THREE.Matrix4(), _r = new THREE.Matrix4(), _q = new THREE.Quaternion();
-const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
+const _m = new THREE.Matrix4();
+const _s = new THREE.Vector3(), _c = new THREE.Color();
 const C_DEAD = new THREE.Color(0x18202e);
 const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
@@ -218,13 +218,11 @@ function updateInstances() {
   for (let i = 0; i < N; i++) {
     const c = cells[i];
 
-    // columns u, w, n: the flat polygon's XY plane lands on the tangent plane
+    // the precomputed per-cell quaternion carries the ring-aligned basis
+    // (u, w, n), so the flat polygon's XY plane lands on the tangent plane
     // with its corner 0 pointing at ring corner 0, matching the true cell
-    _r.makeBasis(c.u, c.w, c.n);
-    _p.copy(c.n); // flat on the sphere, no height
-    const s = c.radius;
-    _s.set(s, s, 1);
-    _m.compose(_p, _q.setFromRotationMatrix(_r), _s);
+    _s.set(c.radius, c.radius, 1);
+    _m.compose(c.n, c.quat, _s); // flat on the sphere, no height
 
     if (alive[i]) {
       const a = age[i];
@@ -333,12 +331,32 @@ const ndc = new THREE.Vector2();
 function paintAt(e) {
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  // include the inner occluder: a click that lands in a seam between cells must
-  // not fall through and toggle a cell on the far side of the sphere — the
-  // dark occluder is always the nearest hit in a gap, so those clicks no-op.
-  const hit = raycaster.intersectObjects([hexMesh, pentMesh, occluder])[0];
-  if (!hit || hit.object === occluder) return;
-  const cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
+  // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
+  // so a click aimed at a seam between cells must not fall through and toggle
+  // a cell on the far side — raycaster.intersectObjects returns hits sorted
+  // by distance (verified in three r170) and we only accept the near
+  // hemisphere; the fallback below then picks the nearest front cell.
+  const hit = raycaster.intersectObject(hexMesh).concat(raycaster.intersectObject(pentMesh))
+    .sort((a, b) => a.distance - b.distance)[0];
+  let cellIndex;
+  if (hit && hit.distance < dist * 2) {
+    cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
+  } else {
+    // missed every drawn polygon (seam, occluder, or empty space): toggle the
+    // cell whose centre is nearest the ray — the golden-angle dot product is
+    // the cosine of the angle between the ray and each centre, so it picks
+    // the visually nearest front-facing cell, never the far side
+    const ray = raycaster.ray.direction;
+    let best = -Infinity;
+    cellIndex = -1;
+    for (let i = 0; i < N; i++) {
+      const d = ray.x * cells[i].n.x + ray.y * cells[i].n.y + ray.z * cells[i].n.z;
+      if (d > best) { best = d; cellIndex = i; }
+    }
+    // angle between ray and nearest centre within ~2 cell widths — otherwise
+    // the click was on empty space and should do nothing
+    if (cellIndex < 0 || best < Math.cos(2 * cells[cellIndex].r)) return;
+  }
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
   instancesDirty = true;
@@ -365,7 +383,12 @@ $('density').oninput = (e) => {
 $('res').onchange = (e) => buildWorld(+e.target.value);
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  // skip while any control has focus: Space on a focused button would both
+  // re-trigger the button (native activation) and call this handler, toggling
+  // play twice; and letters pressed while a select/range is focused are for
+  // that control, not shortcuts
+  const tag = e.target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
   else if (e.key === 'ArrowRight' || e.key === 's') step();
   else if (e.key === 'r') randomize();
@@ -381,6 +404,13 @@ window.addEventListener('resize', () => {
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
 });
+
+// initial control values come from the markup (single source of truth): the
+// slider positions, not literals duplicated here. Auto-rotate also honours
+// prefers-reduced-motion — a system setting, applied once at startup.
+stepsPerSec = +$('speed').value;
+density = +$('density').value / 100;
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) spinEl.checked = false;
 
 // ---------------- main loop ----------------
 let lastGen = -1, lastPop = -1;
@@ -411,5 +441,11 @@ function frame(now) {
 }
 
 sizeSpark();
-buildWorld(6); // 362 cells by default
-requestAnimationFrame(frame);
+buildWorld(+$('res').value); // resolution picked in the panel (362 cells by default)
+// remove the loading overlay only once the first frame is on screen: if
+// setup above throws (e.g. WebGL unavailable), the overlay's error handler
+// in index.html stays visible instead of a blank page
+requestAnimationFrame(() => {
+  document.getElementById('boot')?.remove();
+  frame(performance.now());
+});

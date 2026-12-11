@@ -1,5 +1,6 @@
-// Unit tests for geodesic.js — run with `npm test` (no dependencies).
-// Verifies the structural invariants of the Goldberg polyhedron builder:
+// Unit tests for geodesic.js + sim.js — run with `npm test` (no dependencies).
+// Verifies the structural invariants of the Goldberg polyhedron builder, and
+// the pure simulation rules (parseRule / stepGeneration):
 //   · cell count is exactly 10·freq² + 2
 //   · exactly 12 pentagons, everything else hexagonal
 //   · adjacency is symmetric, self-free, unique, in-range, and matches polygon size
@@ -13,6 +14,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildGoldbergCells } from './geodesic.js';
+import { parseRule, stepGeneration } from './sim.js';
+
+// ---------------- simulation rules (sim.js) ----------------
+
+test('parseRule parses B/S counts, including empty sides', () => {
+  assert.deepEqual(parseRule('B2/S34'), { B: new Set([2]), S: new Set([3, 4]) });
+  assert.deepEqual(parseRule('B2/S'), { B: new Set([2]), S: new Set() });
+  assert.deepEqual(parseRule('B/S0'), { B: new Set(), S: new Set([0]) });
+});
+
+test('parseRule rejects malformed rules', () => {
+  for (const bad of ['', 'B2S34', 'b2/s34', 'B9/S0', 'B2/s34', '2/34', 'B2/S34 ']) {
+    assert.throws(() => parseRule(bad), /bad rule/, `should reject ${JSON.stringify(bad)}`);
+  }
+});
+
+test('stepGeneration applies B/S, ages survivors, returns population', () => {
+  // 4 cells in a ring (each cell has 6 neighbours on the real sphere; here we
+  // use a small hand-built graph — the stepper only reads `neighbors`)
+  const cells = [0, 1, 2, 3].map((i) => ({ neighbors: [0, 1, 2, 3].filter((j) => j !== i) }));
+  const alive = new Uint8Array([1, 1, 0, 0]);
+  const age = new Uint16Array([5, 1, 0, 0]);
+  const scratch = new Uint8Array(4);
+
+  // B2/S34: cells 0,1 have 1 live neighbour (die), cells 2,3 have 2 (born)
+  let pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S34'));
+  assert.equal(pop, 2);
+  assert.deepEqual([...alive], [0, 0, 1, 1]);
+  assert.deepEqual([...age], [0, 0, 1, 1]); // newborns enter at age 1, dead reset to 0
+
+  // Seeds (B2/S): the two live cells have 1 neighbour each (die); the dead
+  // ones have 2 live neighbours (born) — the pair oscillates
+  pop = stepGeneration(cells, alive, age, scratch, parseRule('B2/S'));
+  assert.equal(pop, 2);
+  assert.deepEqual([...alive], [1, 1, 0, 0]);
+});
+
+test('stepGeneration clamps age instead of wrapping the Uint16', () => {
+  const cells = [{ neighbors: [] }];
+  const alive = new Uint8Array([1]);
+  const age = new Uint16Array([0xffff]);
+  const scratch = new Uint8Array(1);
+  // B/S0 with no neighbours: the live cell survives forever
+  const pop = stepGeneration(cells, alive, age, scratch, parseRule('B/S0'));
+  assert.equal(pop, 1);
+  assert.equal(age[0], 0xffff); // would be 0 (newborn-bright) if it had wrapped
+});
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -219,7 +267,10 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
           if (Math.abs(den) < 1e-12) continue;
           const t = (a[0] * ey - a[1] * ex) / den;
           const s = (a[0] * dy - a[1] * dx) / den;
-          if (t > 0 && s >= 0 && s <= 1) best = Math.min(best, t);
+          // endpoint slack, as in geodesic.js: a ray aimed at a shared ring
+          // corner lands at s ≈ 1 on one edge and s ≈ 0 on the next — strict
+          // bounds would silently drop the tightest (corner) constraint
+          if (t > 0 && s >= -1e-9 && s <= 1 + 1e-9) best = Math.min(best, t);
         }
         return best;
       };
