@@ -26,7 +26,9 @@
 //     import closure, shared-material disposal, paintAt front-facing guards,
 //     paintAt pose refresh, capture-loss cleanup, context-loss recovery,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
-//     wheel deltaMode normalization, composer MSAA target)
+//     wheel deltaMode normalization, composer MSAA target, hint overlay
+//     click-through, context-loss notice pill, auxiliary-button pointer
+//     guard, paintAt sparkline endpoint sync)
 //   · vendored three.js revision matches the version the docs claim, and
 //     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
@@ -431,7 +433,7 @@ test('every id main.js looks up exists in index.html', async () => {
 test('every rule preset in index.html parses', async () => {
   const html = await readText('./index.html');
   const rules = [...html.matchAll(/<option value="(B[^"]*)" selected>/g)].map((m) => m[1]);
-  const all = [...html.matchAll(/<option value="(B[^"]*)">/g)].map((m) => m[1]);
+  const all = [...html.matchAll(/<option value="(B[^"]*)"(?: selected)?>/g)].map((m) => m[1]);
   assert.ok(rules.length >= 1, 'sanity: found the selected rule');
   assert.equal(new Set(all).size, all.length, 'duplicate rule preset values');
   for (const r of all) assert.doesNotThrow(() => parseRule(r), `rule preset ${r} does not parse`);
@@ -810,6 +812,42 @@ test('wheel zoom normalizes deltaMode and shares pinch bounds', async () => {
     'shared zoom bounds pinned');
   assert.ok(main.includes('if (pointers.size >= 2) pinchD = pinchDist();'),
     'pinch re-baselined when a finger lifts (no zoom jump)');
+});
+
+test('hint and context-loss pill are click-through (canvas corner stays interactive)', async () => {
+  // .hint overlays the canvas corner; without pointer-events:none an orbit
+  // drag or cell tap starting there hits the hint div instead of main.js.
+  // #ctxnotice does the same job mid-screen — it must be click-through too,
+  // or the notice itself blocks the very canvas that froze.
+  const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
+  assert.ok(/\.hint \{[^}]*pointer-events:none/.test(html), '.hint is click-through');
+  assert.ok(/\.hint \{[^}]*position:fixed/.test(html), '.hint still overlays the corner (click-through is the only change)');
+  assert.ok(html.includes('id="ctxnotice"'), 'context-loss pill present in markup');
+  assert.ok(/#ctxnotice \{[^}]*pointer-events:none/.test(html), '#ctxnotice is click-through');
+  assert.ok(main.includes("ctxEl.classList.add('show')"), 'context loss shows the pill');
+  assert.ok(main.includes("ctxEl.classList.remove('show')"), 'context restore hides the pill');
+});
+
+test('auxiliary mouse buttons never orbit, tap, or paint (button guard + contextmenu)', async () => {
+  // A right/middle press tracked like a primary one toggles a cell on
+  // pointerup and summons the context menu on top — pin the primary-button
+  // filter at pointerdown and the canvas contextmenu suppression.
+  const main = await readText('./main.js');
+  assert.ok(main.includes("if (e.button !== 0 && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;"),
+    'pointerdown filters to primary buttons (touch/pen pass: button is -1 there)');
+  assert.ok(main.includes("el.addEventListener('contextmenu', (e) => e.preventDefault())"),
+    'context menu suppressed on the orbit canvas');
+});
+
+test('paintAt keeps the sparkline endpoint in sync with the pop readout', async () => {
+  // A manual toggle changes pop without a step; without this the sparkline
+  // endpoint disagrees with the readout until the next generation (forever
+  // while paused). Pin the history rewrite + redraw flag together.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('if (history.length) history[history.length - 1] = pop;'),
+    'paintAt rewrites the last history sample to the new pop');
+  assert.ok(main.includes('instancesDirty = true; sparkDirty = true;'),
+    'paintAt flags both the instance colors and the sparkline redraw');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {

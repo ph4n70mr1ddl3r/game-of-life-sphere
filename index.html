@@ -61,7 +61,17 @@
   #panel input[type=range] { accent-color:var(--accent); height:18px; }
   .chk { display:flex; align-items:center; gap:8px; margin-top:10px !important; }
   .chk input { accent-color:var(--accent); }
-  .hint { position:fixed; right:16px; bottom:12px; z-index:10; font-size:11px; color:var(--dim); }
+  /* click-through: the hint overlays the canvas corner, and without this an
+     orbit drag or cell tap starting there would hit the hint, not main.js */
+  .hint { position:fixed; right:16px; bottom:12px; z-index:10; font-size:11px; color:var(--dim); pointer-events:none; }
+  /* context-loss notice pill (toggled by main.js on webglcontextlost/restored):
+     shown after the boot overlay is gone, so a GPU freeze is never silent.
+     Click-through like the hint — it must never block the canvas. */
+  #ctxnotice { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:98;
+    display:none; padding:8px 14px; border-radius:999px; pointer-events:none; white-space:nowrap;
+    background:rgba(8,12,20,.85); border:1px solid rgba(130,170,255,.35);
+    color:var(--text); font-size:12px; }
+  #ctxnotice.show { display:block; }
   .visually-hidden { position:absolute; width:1px; height:1px; margin:-1px; padding:0;
     overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
   @media (max-width:520px) { #panel { width:calc(100vw - 28px); } .hint { display:none; } }
@@ -133,6 +143,7 @@
     <label class="chk"><input id="spin" type="checkbox" checked> auto-rotate</label>
   </div>
 
+  <div id="ctxnotice" role="status">graphics context lost — waiting for the GPU to recover…</div>
   <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed</div>
 
   <script>

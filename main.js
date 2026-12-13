@@ -7,7 +7,7 @@ import { buildGoldbergCells } from './geodesic.js';
 import { parseRule, stepGeneration, ruleMasks } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
-const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin');
+const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin'), ctxEl = $('ctxnotice');
 
 // ---------------- renderer / scene / camera ----------------
 // antialias:true only AA's the default framebuffer — a no-op here because the
@@ -97,13 +97,16 @@ let instancesDirty = true, sparkDirty = true, viewDirty = true;
 // restored, but nothing tells the user the view froze, and after restore the
 // paused idle-skip could leave a stale framebuffer on screen. Flag both
 // re-upload paths (instance colors + a full view repaint) and surface a
-// message for as long as the overlay still exists (pre-first-frame).
-// Pinned in test.mjs.
+// message for as long as the overlay still exists (pre-first-frame), plus
+// on the context-loss pill (#ctxnotice) afterwards — otherwise a post-boot
+// freeze is silent. Pinned in test.mjs.
 renderer.domElement.addEventListener('webglcontextlost', () => {
   showBootMessage('graphics context lost — waiting for the GPU to recover…');
+  ctxEl.classList.add('show'); // post-boot there is no overlay left to say this on
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   instancesDirty = true; viewDirty = true; sparkDirty = true;
+  ctxEl.classList.remove('show');
 });
 function showBootMessage(msg) {
   if (!bootPresent) return;
@@ -389,6 +392,10 @@ const pinchDist = () => {
 };
 
 el.addEventListener('pointerdown', (e) => {
+  // only the primary button/stylus barrel (button 0 for mouse, -1 for touch)
+  // orbits or taps: a right/middle press would otherwise toggle a cell on
+  // pointerup (and summon the context menu on top)
+  if (e.button !== 0 && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
   // a failed capture must not abort the handler (the pointer would never be
   // tracked, so the following move/up — including tap-to-toggle — would
   // silently do nothing); tracking proceeds without capture
@@ -443,6 +450,7 @@ const cancelPointer = (e) => {
 };
 el.addEventListener('pointercancel', cancelPointer);
 el.addEventListener('lostpointercapture', cancelPointer);
+el.addEventListener('contextmenu', (e) => e.preventDefault()); // the orbit canvas has no menu of its own
 el.addEventListener('wheel', (e) => {
   e.preventDefault();
   // deltaY units vary by browser/device: pixels (Chrome), lines (Firefox
@@ -520,7 +528,11 @@ function paintAt(e) {
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
   pop += alive[cellIndex] ? 1 : -1; // only this cell changed
-  instancesDirty = true;
+  // keep the sparkline endpoint in sync with the readout: it is the redraw
+  // that is stale, not the data — rewriting history's last sample makes the
+  // line end at the new pop instead of disagreeing until the next step
+  if (history.length) history[history.length - 1] = pop;
+  instancesDirty = true; sparkDirty = true;
 }
 
 // ---------------- UI wiring ----------------

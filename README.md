@@ -43,6 +43,9 @@ Default is **Hex Life `B2/S34`** — the standard Life-equivalent for hexagonal 
 where each cell has 6 neighbors (a cell is born with exactly 2 live neighbors and
 survives with 3 or 4). Presets for Classic Life, HighLife, Day & Night, Seeds, Maze,
 and Coral are included; pentagons just apply the same counts to their 5 neighbors.
+Counts above 6 never fire here — no cell on this sphere has more than 6
+neighbors — so Day & Night's 7/8 and Coral's 7/8 are inert on hexagons and
+pentagons alike (kept so the preset names stay canonical).
 
 Cells are flat: they simply brighten when alive — aqua → blue → violet as they age — and
 darken when dead. Nothing pops out of the surface.
