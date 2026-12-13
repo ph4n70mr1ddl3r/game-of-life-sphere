@@ -165,6 +165,15 @@ try {
   await wait(300);
   ok('Clear zeroes pop and gen', (await num('pop')) === 0 && (await num('gen')) === 0, `pop=${await num('pop')} gen=${await num('gen')}`);
 
+  // the 'c' shortcut clears too (focus is back on <body> after the mouse
+  // click above blurred the button, so the keydown handler sees it)
+  await page.keyboard.press('r');
+  await wait(300);
+  ok("'r' reseeds again before the C-key clear check", (await num('pop')) > 0);
+  await page.keyboard.press('c');
+  await wait(300);
+  ok("'c' clears (pop and gen zero)", (await num('pop')) === 0 && (await num('gen')) === 0, `pop=${await num('pop')} gen=${await num('gen')}`);
+
   // Resolution change updates the cell-count label
   await page.selectOption('#res', '4');
   await wait(600);

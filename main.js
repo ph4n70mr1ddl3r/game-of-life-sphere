@@ -390,9 +390,10 @@ const pointers = new Map();
 let downX = 0, downY = 0, dragged = false, pinchD = 0;
 const el = renderer.domElement;
 // touch-action:none for this canvas lives in index.html's stylesheet (see
-// the canvas rule there) — it must apply from first paint, before this
+// the canvas#gl rule there) — it must apply from first paint, before this
 // module runs, or an early touch can be claimed by the browser as a scroll.
-el.style.touchAction = 'none';
+// Deliberately not re-set here via el.style: the stylesheet already covers
+// it, and a second write only invites the two to drift apart.
 
 // distance between the first two tracked pointers (pinch zoom); avoids
 // allocating an array of all pointers on every move event
@@ -616,6 +617,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
   else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();
   else if (e.key === 'r' || e.key === 'R') randomize();
+  else if (e.key === 'c' || e.key === 'C') clearWorld();
 });
 
 function onResize() {

@@ -27,6 +27,7 @@
 //     (geometry-local face.normal lifted through the per-instance matrix),
 //     paintAt group-matrix refresh, paintAt pose refresh, capture-loss
 //     cleanup, context-loss recovery,
+//     clear shortcut + hint sync, no dead manifest, dvh panel sizing,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
 //     wheel deltaMode normalization, composer MSAA target + startup resize
 //     sizing, hint overlay
@@ -922,6 +923,39 @@ test('smoke test server confines files to the repo (separator-aware traversal ch
     'smoke server traversal guard is separator-aware');
   assert.ok(!/import \{[^}]*\bstat\b[^}]*\} from 'node:fs\/promises'/.test(smoke),
     'smoke.mjs has no unused fs/promises imports');
+});
+
+test('clear is bound to C and the hints agree (no shortcut-less button)', async () => {
+  // Play/Step/Reseed all had keyboard shortcuts; Clear was mouse-only, so a
+  // keyboard user who tabbed to the canvas could pause/step/reseed but had
+  // to tab to the button to clear. Pin the binding and that all three hint
+  // surfaces (visible .hint, #cellhint for AT, README) name it.
+  const [main, html, readme] = await Promise.all([
+    readText('./main.js'), readText('./index.html'), readText('./README.md'),
+  ]);
+  assert.ok(main.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"),
+    'C/c key clears the world');
+  assert.ok(/class="hint">drag orbit[^<]*c clear</.test(html), 'visible hint names C clear');
+  assert.ok(html.includes('R reseed, C clear '), '#cellhint names C clear');
+  assert.ok(readme.includes('**c** clear'), 'README names the C clear shortcut');
+});
+
+test('no dead manifest link (an incomplete data-URI manifest installs nothing)', async () => {
+  // The old manifest was a data URI with no start_url and no icons: it could
+  // never satisfy installability, and Chrome flags a manifest without
+  // start_url/icons as an error. Pin its absence so a "fix" that restores a
+  // still-incomplete manifest fails loudly instead of silently returning.
+  const html = await readText('./index.html');
+  assert.ok(!html.includes('rel="manifest"'), 'no manifest link until a complete one (start_url + icons) exists');
+});
+
+test('panel max-height uses dvh with a vh fallback (mobile chrome does not clip it)', async () => {
+  const html = await readText('./index.html');
+  assert.ok(html.includes('max-height:calc(100vh - 28px);'), 'vh fallback present');
+  assert.ok(html.includes('max-height:calc(100dvh - 28px);'), 'dvh override present');
+  const vh = html.indexOf('max-height:calc(100vh - 28px);');
+  const dvh = html.indexOf('max-height:calc(100dvh - 28px);');
+  assert.ok(vh !== -1 && dvh !== -1 && vh < dvh, 'dvh declared after vh so capable engines use it');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {

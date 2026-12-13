@@ -7,19 +7,19 @@
 <meta name="theme-color" content="#04060b">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2304060b'/%3E%3Cpath d='M16 5l9.5 5.5v11L16 27l-9.5-5.5v-11z' fill='none' stroke='%236fd8ff' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%23a6fff4'/%3E%3C/svg%3E">
-<link rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%22HexaSphere%22%2C%22short_name%22%3A%22HexaSphere%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%2304060b%22%2C%22theme_color%22%3A%22%2304060b%22%7D">
 <title>HexaSphere — Game of Life on a hexagonal sphere</title>
 <style>
   :root { --accent:#6fd8ff; --text:#c9d6ee; --dim:#8494b4; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; overflow:hidden; background:#04060b;
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  /* the WebGL canvas owns touch gestures (orbit/pinch/tap in main.js), so the
-     browser must not swallow them for scrolling/zooming; the sparkline
-     canvas is a passive readout and keeps the default behavior */
   canvas { display:block; }
-  /* the WebGL canvas (id="gl", set in main.js) owns touch gestures, so the
-     browser must not swallow them for scrolling/zooming */
+  /* the WebGL canvas (id="gl", set in main.js) owns touch gestures
+     (orbit/pinch/tap in main.js), so the browser must not swallow them for
+     scrolling/zooming; the sparkline canvas is a passive readout and keeps
+     the default behavior. This lives in the stylesheet — not set from JS —
+     so it applies from first paint, before the module runs, or an early
+     touch could be claimed by the browser as a scroll. */
   canvas#gl { touch-action:none; }
   canvas#spark { touch-action:auto; }
   /* the WebGL canvas is tabbable (see main.js) — it needs the same visible
@@ -36,7 +36,10 @@
   #boot code { background:rgba(255,255,255,.07); padding:2px 6px; border-radius:6px; }
 
   #panel { position:fixed; top:14px; left:14px; z-index:10; width:272px;
-    max-height:calc(100vh - 28px); overflow:auto;
+    /* dvh tracks the visible viewport under mobile browser chrome; the vh
+       declaration is the fallback for engines without dvh support */
+    max-height:calc(100vh - 28px);
+    max-height:calc(100dvh - 28px); overflow:auto;
     padding:14px 16px 12px; border-radius:14px; color:var(--text); font-size:13px;
     background:rgba(8,12,20,.68); border:1px solid rgba(130,170,255,.16);
     backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
@@ -94,7 +97,7 @@
     <div>
       <div class="btitle">HEXASPHERE</div>
       <div class="bsub">loading renderer…</div>
-      <div class="bhint">If this message stays, serve the folder over HTTP:<br>
+      <div class="bhint">If this message stays, you are probably opening the file directly — serve the folder over HTTP instead:<br>
         <code>python3 -m http.server 8000</code> → <code>http://localhost:8000</code></div>
       <noscript><div class="bhint" style="margin-top:12px">JavaScript is required — enable it to run the simulation.</div></noscript>
     </div>
@@ -104,7 +107,7 @@
     <h1>HEXASPHERE</h1>
     <div class="sub">Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons
       (plus the 12 pentagons geometry demands).</div>
-    <p class="visually-hidden" id="cellhint">Keyboard: Space play/pause, S or → step, R reseed (mouse-clicked buttons return focus so these keep working; Tab to a control to use it with the keyboard instead). To toggle a cell, click it (or tap it on touch).</p>
+    <p class="visually-hidden" id="cellhint">Keyboard: Space play/pause, S or → step, R reseed, C clear (mouse-clicked buttons return focus so these keep working; Tab to a control to use it with the keyboard instead). To toggle a cell, click it (or tap it on touch).</p>
     <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
     <canvas id="spark" role="img" aria-label="Population over the last generations" aria-describedby="cellhint"></canvas>
     <div class="row">
@@ -147,7 +150,7 @@
   </div>
 
   <div id="ctxnotice" role="status">graphics context lost — waiting for the GPU to recover…</div>
-  <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed</div>
+  <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed · c clear</div>
 
   <script>
     // Capture phase is load-bearing: a module that fails to fetch/parse reports

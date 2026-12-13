@@ -28,17 +28,23 @@ access is needed at runtime. Its MIT license is in `vendor/LICENSE.md`.
 To upgrade, replace `vendor/three.module.js` and `vendor/jsm/` with the new
 release's files and re-check that every `three/addons/` import in `main.js`
 still resolves (the bloom chain pulls in `Pass`, `ShaderPass`, `MaskPass`
-and the `Copy`/`LuminosityHighPass`/`Output` shaders).
+and the `Copy`/`LuminosityHighPass`/`Output` shaders). Rendering is capped
+at 2× device pixel ratio, so HiDPI displays stay sharp without unbounded
+GPU load.
 
 ## Controls
 
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
 - **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
   nearest one, so seams are clickable too)
-- **space** play/pause · **s / →** single step · **r** reseed (shortcuts are suspended
+- **space** play/pause · **s / →** single step · **r** reseed · **c** clear (shortcuts are suspended
   only while a panel control is deliberately focused — e.g. Tabbed to — so Space
   activates just that control; mouse-clicked buttons hand focus straight back)
-- Panel: rule presets, speed (1–60 steps/s), seed density (applied on Reseed), sphere resolution (162–4002 cells)
+- Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
+  (1–60 steps/s); seed density (applied on Reseed); sphere resolution
+  (162–4002 cells, rebuilding reseeds); and an auto-rotate toggle (on by
+  default, off when your system requests reduced motion). Tab reaches the
+  WebGL canvas itself, so the shortcuts above work without touching the panel.
 
 ## Rules
 
