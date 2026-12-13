@@ -10,6 +10,9 @@ const $ = (id) => document.getElementById(id);
 const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin');
 
 // ---------------- renderer / scene / camera ----------------
+// antialias:true only AA's the default framebuffer — a no-op here because the
+// scene renders through the composer into an offscreen target (see
+// composerTarget below); kept harmless so nothing relies on it either way.
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -51,7 +54,20 @@ scene.add(fillLight);
 const group = new THREE.Group(); // holds the sphere; auto-rotate spins this
 scene.add(group);
 
-const composer = new EffectComposer(renderer);
+// MSAA must live on the composer's render target: the default target has
+// samples:0 (verified in vendored EffectComposer), so cell edges would alias
+// despite antialias:true above. 4 samples is the WebGL2 sweet spot; its clone
+// (renderTarget2) inherits samples. The target is created at CSS size and
+// EffectComposer scales it by pixel ratio in setSize() — crucially, when a
+// custom target is passed the composer adopts its width/height as the CSS
+// size, so pre-scaling by pixel ratio here would double-scale on HiDPI at
+// the first resize. HalfFloatType matches the composer's default (bloom
+// chain). Pinned in test.mjs (.samples option + unscaled constructor size).
+const _csize = renderer.getSize(new THREE.Vector2());
+const composerTarget = new THREE.WebGLRenderTarget(
+  _csize.x, _csize.y,
+  { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, composerTarget);
 composer.addPass(new RenderPass(scene, camera));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.75, 0.55, 0.5));
 composer.addPass(new OutputPass());
@@ -67,6 +83,35 @@ let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
 let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
 let gen = 0, pop = 0, history = [];
+// boot-overlay ownership: the frame loop removes #boot after its first render
+// (see firstFrameDrawn below); showBootMessage updates it only while the
+// original still exists, so a context loss after a good frame cannot
+// resurrect the removed overlay.
+let bootPresent = true;
+// declared BEFORE the context listeners below: a GPU reset during startup
+// assigns these flags, and a not-yet-executed `let` would throw a TDZ error
+let instancesDirty = true, sparkDirty = true, viewDirty = true;
+
+// WebGL context loss (GPU reset, driver restart, too many live contexts):
+// three.js prevents the default on lose (allowing restore) and re-inits on
+// restored, but nothing tells the user the view froze, and after restore the
+// paused idle-skip could leave a stale framebuffer on screen. Flag both
+// re-upload paths (instance colors + a full view repaint) and surface a
+// message for as long as the overlay still exists (pre-first-frame).
+// Pinned in test.mjs.
+renderer.domElement.addEventListener('webglcontextlost', () => {
+  showBootMessage('graphics context lost — waiting for the GPU to recover…');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  instancesDirty = true; viewDirty = true; sparkDirty = true;
+});
+function showBootMessage(msg) {
+  if (!bootPresent) return;
+  const b = document.getElementById('boot');
+  if (!b) { bootPresent = false; return; }
+  const sub = b.querySelector('.bsub');
+  if (sub) sub.textContent = msg;
+}
 // defaults are read from the DOM below (after the elements exist), so the
 // markup stays the single source of truth for initial values
 let playing = true, stepsPerSec = 0, density = 0;
@@ -76,8 +121,9 @@ let playing = true, stepsPerSec = 0, density = 0;
 // change after buildWorld, so they are written exactly once there.
 // The sparkline redraw is likewise deferred to the next frame (sparkDirty,
 // cleared by drawSpark itself), so a burst of steps within one frame
-// redraws it once, not once per step.
-let instancesDirty = true, sparkDirty = true, viewDirty = true;
+// redraws it once, not once per step. (The flags themselves are declared
+// above the context listeners — see bootPresent — so an early GPU reset can
+// assign them without a temporal-dead-zone error.)
 
 // bitmasks mirror the parsed rule's B/S counts for the stepper's hot loop
 // (see sim.js stepGeneration); only the masks are kept — nothing reads the
@@ -383,13 +429,20 @@ const endPointer = (e) => {
 };
 el.addEventListener('pointerup', endPointer);
 // a cancelled pointer is gone for good: clear the tap state so its later
-// pointerup (if any) cannot be mistaken for a fresh tap and paint a cell
-el.addEventListener('pointercancel', (e) => {
+// pointerup (if any) cannot be mistaken for a fresh tap and paint a cell.
+// lostpointercapture needs the same cleanup: with capture held (the usual
+// case, set on pointerdown), losing it — element hidden, capture implicitly
+// released — fires lostpointercapture with no following pointerup/cancel,
+// and the stale entry would wedge orbit/pinch until the next pointerdown.
+// Pinned in test.mjs.
+const cancelPointer = (e) => {
   pointers.delete(e.pointerId);
   dragged = true; // suppress any following up-as-tap until the next pointerdown resets it
   if (pointers.size >= 2) pinchD = pinchDist(); // re-baseline on the survivors (see endPointer)
   else if (pointers.size === 0) pinchD = 0;
-});
+};
+el.addEventListener('pointercancel', cancelPointer);
+el.addEventListener('lostpointercapture', cancelPointer);
 el.addEventListener('wheel', (e) => {
   e.preventDefault();
   // deltaY units vary by browser/device: pixels (Chrome), lines (Firefox
@@ -596,7 +649,9 @@ function frame(now) {
     firstFrameDrawn = true;
     // instances and sparkline are on screen now — drop the overlay for good
     // (the error handler in index.html sets its text; with no overlay left
-    // that write is a harmless no-op on a missing element)
+    // that write is a harmless no-op on a missing element, and showBootMessage
+    // checks bootPresent before touching it)
+    bootPresent = false;
     document.getElementById('boot')?.remove();
   }
   updateHud();

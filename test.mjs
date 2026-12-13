@@ -23,8 +23,12 @@
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
 //     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
-//     import closure, shared-material disposal, paintAt front-facing guards)
-//   · vendored three.js revision matches the version the docs claim
+//     import closure, shared-material disposal, paintAt front-facing guards,
+//     paintAt pose refresh, capture-loss cleanup, context-loss recovery,
+//     idle-skip + step-banking + visibility guard, sparkline width guard,
+//     wheel deltaMode normalization, composer MSAA target)
+//   · vendored three.js revision matches the version the docs claim, and
+//     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -680,6 +684,132 @@ test('paintAt rejects back-facing/limb hits (static pin; behavior needs a browse
   assert.ok(main.includes('transformDirection(hit.object.matrixWorld)'), 'face normal lifted to world space');
   assert.ok(main.includes('_nrm.dot(raycaster.ray.direction) >= -1e-6'), 'front-facing threshold pinned');
   assert.ok(main.includes('if (hit && hit.distance < dist)'), 'near-hemisphere distance guard pinned');
+});
+
+test('vendored files are byte-identical to three@0.170.0 (hash pin)', async () => {
+  // README/index.html claim vendor/ is three r170 "unmodified". The revision
+  // check above only pins the REVISION string; a patched vendored file would
+  // sail through it. These SHA-256s were taken from the official npm tarball
+  // three@0.170.0 (registry.npmjs.org/three/-/three-0.170.0.tgz) — any drift
+  // here means vendor/ was edited (or corrupt) and the docs lie. To upgrade:
+  // replace vendor/ wholesale and update these hashes in the same commit.
+  const { createHash } = await import('node:crypto');
+  const expected = {
+    './vendor/three.module.js': 'ce1fa418de16a19495a9f72495580e3015d7745c296d3ce0485897f902ddedfb',
+    './vendor/jsm/postprocessing/EffectComposer.js': 'd234e578618fa816955ebdc059c049c577e203e650e33cf22bde3f232c29e669',
+    './vendor/jsm/postprocessing/MaskPass.js': '328cf7db0da5d9be83ffe39d54b01d5ac1fddf108cc98182ddbb056f5c8b537f',
+    './vendor/jsm/postprocessing/OutputPass.js': '32f879d2179087676631c799857a885586b3cdd13b9731bd3b13f06428bd58b7',
+    './vendor/jsm/postprocessing/Pass.js': 'b3c6128340eaa37e40a6a2f1b738e894c855239417d50959759b34a2b5e89f92',
+    './vendor/jsm/postprocessing/RenderPass.js': '6c9b8a539ea16e898f65e4760f14937ef9ea94043bd9842c141e0301f41903e8',
+    './vendor/jsm/postprocessing/ShaderPass.js': '3b28a1ee27e0eb96c0eab137a1f442ccf127a926904eced2d51e125ec44af781',
+    './vendor/jsm/postprocessing/UnrealBloomPass.js': '3bd23a1097af75c7002d0ffc21a6c14f45c4dd701dbaf737030dfc61fb7c64d9',
+    './vendor/jsm/shaders/CopyShader.js': '4e3346db194db56a596cd074e9bdb39fb5eb52040c333e0d29dc4eb1324d3b1d',
+    './vendor/jsm/shaders/LuminosityHighPassShader.js': '9f4866f9abb2d96fd83eec46ba4bf2165b22155a7a37ff425c0f60eba18007cb',
+    './vendor/jsm/shaders/OutputShader.js': '4944cecd49c0d4d1520a4d927bde8a590fd43f041ee913252b9451855a01d0f0',
+    './vendor/LICENSE.md': '4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454',
+  };
+  for (const [rel, want] of Object.entries(expected)) {
+    const got = createHash('sha256').update(await readFile(new URL(rel, import.meta.url))).digest('hex');
+    assert.equal(got, want, `${rel} differs from three@0.170.0 — vendor/ must stay byte-identical (or update docs + hashes together)`);
+  }
+});
+
+test('composer render target carries the MSAA samples (antialias:true alone is a no-op)', async () => {
+  // The scene renders through EffectComposer into an offscreen target whose
+  // default samples is 0 — so the renderer's antialias:true (default
+  // framebuffer only) never AA's the cells. Pin the explicit multisampled
+  // target, and that it is built at CSS size: EffectComposer adopts a custom
+  // target's size as its CSS size and scales by pixel ratio in setSize(), so
+  // pre-scaling here would double-scale on HiDPI at the first resize.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('{ type: THREE.HalfFloatType, samples: 4 }'),
+    'composer target is HalfFloat + 4x MSAA');
+  assert.ok(!main.includes('_csize.x * renderer.getPixelRatio()'),
+    'composer target must be CSS-sized, not pre-scaled by pixel ratio');
+  assert.ok(main.includes('new EffectComposer(renderer, composerTarget)'),
+    'composer constructed with the multisampled target');
+});
+
+test('WebGL context loss surfaces and recovers (lost message, restored repaint)', async () => {
+  // Without these listeners a GPU reset freezes the view silently, and after
+  // restore the paused idle-skip can leave the stale framebuffer on screen.
+  // three.js prevents the default on lose (allowing restore) and re-inits —
+  // the app must repaint + re-upload and tell the user while it lasts.
+  const main = await readText('./main.js');
+  assert.ok(main.includes("addEventListener('webglcontextlost'"), 'context-lost listener present');
+  assert.ok(main.includes('showBootMessage('), 'context loss surfaces a boot-overlay message');
+  assert.ok(main.includes("addEventListener('webglcontextrestored'"), 'context-restored listener present');
+  assert.ok(/instancesDirty = true; viewDirty = true; sparkDirty = true;/.test(main),
+    'restore flags re-upload + repaint');
+  // the flags the restored handler assigns must be declared before it runs:
+  // a GPU reset during startup must not hit a TDZ ReferenceError
+  const decl = main.indexOf('let instancesDirty = true, sparkDirty = true, viewDirty = true;');
+  const listener = main.indexOf("addEventListener('webglcontextrestored'");
+  assert.ok(decl !== -1 && listener !== -1 && decl < listener,
+    'dirty flags declared before the restored listener (no TDZ on early reset)');
+});
+
+test('pointer capture loss cleans up like pointercancel (no wedged orbit/pinch)', async () => {
+  // With capture held (set on pointerdown), losing it — element hidden,
+  // implicit release — fires lostpointercapture with no following
+  // pointerup/cancel; without cleanup the stale pointer entry wedges orbit
+  // and pinch until the next pointerdown.
+  const main = await readText('./main.js');
+  assert.ok(main.includes("el.addEventListener('lostpointercapture', cancelPointer)"),
+    'lostpointercapture routed to the shared cancel cleanup');
+  assert.ok(main.includes("el.addEventListener('pointercancel', cancelPointer)"),
+    'pointercancel shares the same cleanup handler');
+  // a failed setPointerCapture must not abort tracking (the tap would die)
+  assert.ok(main.includes("try { el.setPointerCapture(e.pointerId); } catch"),
+    'capture failure tolerated, tracking proceeds');
+});
+
+test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)', async () => {
+  // A click can land after a drag/zoom but before the next frame renders;
+  // raycasting the old pose toggles the wrong cell. paintAt must force
+  // updateCamera() first. (Behavior needs a browser; pin statically.)
+  const main = await readText('./main.js');
+  assert.ok(/function paintAt\(e\) \{[\s\S]{0,200}?updateCamera\(\)/.test(main),
+    'paintAt calls updateCamera() before raycasting');
+});
+
+test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {
+  // The idle-skip is what keeps a paused app from burning GPU re-rendering a
+  // static frame; the acc guard keeps a hidden tab from banking a burst; the
+  // visibility handler re-baselines `last` so the first visible frame is
+  // honest. All three are static pins — behavior needs a browser.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('if (!playing && !spinning && !instancesDirty && !sparkDirty && !viewDirty'),
+    'idle-skip condition present (paused + clean flags skip the redraw)');
+  assert.ok(main.includes('const MAX_STEPS_PER_FRAME = 8;'), 'catch-up bound pinned');
+  assert.ok(main.includes('acc = Math.max(0, acc - Math.floor(acc));'),
+    'banked steps dropped, only the sub-step remainder kept');
+  assert.ok(main.includes("document.addEventListener('visibilitychange'"),
+    'visibility re-baseline present');
+  assert.ok(main.includes("if (document.visibilityState === 'visible') last = performance.now();"),
+    're-baseline on return to visible');
+});
+
+test('sparkline lineWidth guards the collapsed-panel Infinity case', async () => {
+  // When the panel is collapsed clientWidth is 0 and width/0 is Infinity,
+  // which canvas silently ignores — pin the fallback so the line width
+  // never regresses to a broken value.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('sctx.lineWidth = cw > 0 ? 1.5 * (spark.width / cw) : 1.5;'),
+    'lineWidth falls back to 1.5 when the canvas has no CSS width');
+});
+
+test('wheel zoom normalizes deltaMode and shares pinch bounds', async () => {
+  // deltaY units differ (pixels Chrome, lines Firefox, pages) — without
+  // normalization one notch zooms ~40x slower in line mode. Pin the
+  // conversion and the shared clamp with pinch.
+  const main = await readText('./main.js');
+  assert.ok(main.includes('e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1'),
+    'wheel deltaMode normalized to pixels');
+  assert.ok(main.includes('const clampDist = (d) => Math.max(1.6, Math.min(8, d));'),
+    'shared zoom bounds pinned');
+  assert.ok(main.includes('if (pointers.size >= 2) pinchD = pinchDist();'),
+    'pinch re-baselined when a finger lifts (no zoom jump)');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {
