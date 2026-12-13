@@ -74,7 +74,8 @@
      shown after the boot overlay is gone, so a GPU freeze is never silent.
      Click-through like the hint — it must never block the canvas. */
   #ctxnotice { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:98;
-    display:none; padding:8px 14px; border-radius:999px; pointer-events:none; white-space:nowrap;
+    display:none; padding:8px 14px; border-radius:999px; pointer-events:none;
+    max-width:calc(100vw - 28px); text-align:center;
     background:rgba(8,12,20,.85); border:1px solid rgba(130,170,255,.35);
     color:var(--text); font-size:12px; }
   #ctxnotice.show { display:block; }
@@ -107,7 +108,7 @@
     <h1>HEXASPHERE</h1>
     <div class="sub">Conway's Game of Life on a Goldberg polyhedron — a sphere of hexagons
       (plus the 12 pentagons geometry demands).</div>
-    <p class="visually-hidden" id="cellhint">Keyboard: Space play/pause, S or → step, R reseed, C clear (mouse-clicked buttons return focus so these keep working; Tab to a control to use it with the keyboard instead). To toggle a cell, click it (or tap it on touch).</p>
+    <p class="visually-hidden" id="cellhint">Keyboard: Space play/pause, S or → step, R reseed, C clear (mouse-clicked buttons return focus so these keep working; Tab to a control to use it with the keyboard instead). Plus/minus zooms when the 3D view is focused. To toggle a cell, click it (or tap it on touch).</p>
     <div class="stats">gen <b id="gen">0</b> · pop <b id="pop">0</b> · <span id="cellcount"></span></div>
     <canvas id="spark" role="img" aria-label="Population over the last generations" aria-describedby="cellhint"></canvas>
     <div class="row">
@@ -150,7 +151,7 @@
   </div>
 
   <div id="ctxnotice" role="status">graphics context lost — waiting for the GPU to recover…</div>
-  <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed · c clear</div>
+  <div class="hint">drag orbit · scroll/pinch zoom · click a cell to toggle · space play/pause · s or → step · r reseed · c clear · +/- zoom (view focused)</div>
 
   <script>
     // Capture phase is load-bearing: a module that fails to fetch/parse reports

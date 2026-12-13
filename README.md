@@ -37,9 +37,10 @@ GPU load.
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
 - **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
   nearest one, so seams are clickable too)
-- **space** play/pause · **s / →** single step · **r** reseed · **c** clear (shortcuts are suspended
-  only while a panel control is deliberately focused — e.g. Tabbed to — so Space
-  activates just that control; mouse-clicked buttons hand focus straight back)
+- **space** play/pause · **s / →** single step · **r** reseed · **c** clear · **+ / −** zoom
+  (shortcuts are suspended only while a panel control is deliberately focused — e.g. Tabbed to —
+  so Space activates just that control; mouse-clicked buttons hand focus straight back; zoom
+  keys apply only while the 3D view itself is focused)
 - Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
   (1–60 steps/s); seed density (applied on Reseed); sphere resolution
   (162–4002 cells, rebuilding reseeds); and an auto-rotate toggle (on by
@@ -62,7 +63,8 @@ The sparkline tracks population over the last 140 generations. When paused
 with auto-rotate off, rendering stops too (idle frames are skipped) until
 something changes — a step, a click, a resize, or a camera move (drag, pinch,
 or wheel zoom all repaint).
-Auto-rotate defaults to off when your system requests reduced motion.
+Auto-rotate defaults to off when your system requests reduced motion, and turns off
+if that preference is enabled mid-session.
 
 ## Files
 

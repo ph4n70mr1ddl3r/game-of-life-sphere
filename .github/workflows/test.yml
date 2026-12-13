@@ -14,8 +14,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      # npm test only imports geodesic.js/sim.js; syntax-check main.js too
-      # (node --check parses ESM without executing it, so the missing DOM/
-      # WebGL environment doesn't matter)
-      - run: node --check main.js && node --check sim.js && node --check geodesic.js
+      # npm test only imports geodesic.js/sim.js; syntax-check the browser
+      # entry points too (node --check parses ESM without executing it, so
+      # the missing DOM/WebGL environment doesn't matter) — smoke.mjs
+      # included, or a typo there would only surface on opt-in local runs
+      - run: node --check main.js && node --check sim.js && node --check geodesic.js && node --check smoke.mjs
       - run: npm test

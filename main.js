@@ -23,7 +23,7 @@ renderer.toneMappingExposure = 1.15;
 // handler skips those, leaving keyboard-only users with no play/pause at all.
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
-renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause.');
+renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, + or - to zoom.');
 renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
 document.body.appendChild(renderer.domElement);
 
@@ -598,7 +598,7 @@ $('speed').addEventListener('input', (e) => {
 });
 $('density').addEventListener('input', (e) => {
   densityFrac = +e.target.value / 100;
-  $('densityval').textContent = e.target.value + '%';
+  $('densityval').textContent = `${+e.target.value}%`;
 });
 $('res').addEventListener('change', (e) => buildWorld(+e.target.value));
 
@@ -615,6 +615,10 @@ window.addEventListener('keydown', (e) => {
   const tag = e.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
+  else if ((e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') && e.target === el) {
+    dist = clampDist(dist * (e.key === '-' || e.key === '_' ? 1 / 0.88 : 0.88));
+    viewDirty = true; // keyboard zoom moved the camera: the idle-skip must not swallow it
+  }
   else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();
   else if (e.key === 'r' || e.key === 'R') randomize();
   else if (e.key === 'c' || e.key === 'C') clearWorld();
@@ -642,7 +646,12 @@ densityFrac = +$('density').value / 100;
 $('speedval').textContent = stepsPerSec + '/s';
 $('densityval').textContent = $('density').value + '%';
 $('play').textContent = playing ? 'Pause' : 'Play';
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) spinEl.checked = false;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+if (reducedMotion.matches) spinEl.checked = false;
+// live-update: a mid-session OS reduced-motion toggle otherwise leaves
+// auto-rotate spinning against the user's new preference until reload.
+// Re-checked, never forced back on — an explicit user choice wins.
+reducedMotion.addEventListener?.('change', (e) => { if (e.matches) spinEl.checked = false; });
 
 // ---------------- main loop ----------------
 let firstFrameDrawn = false;

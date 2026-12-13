@@ -514,7 +514,7 @@ test('main.js parses cleanly (node --check, as CI does)', () => {
   // npm test only imports geodesic.js/sim.js; this keeps a syntax error in
   // main.js from slipping past local runs (CI already checks it).
   const here = fileURLToPath(new URL('.', import.meta.url));
-  for (const f of ['main.js', 'sim.js', 'geodesic.js']) {
+  for (const f of ['main.js', 'sim.js', 'geodesic.js', 'smoke.mjs']) {
     assert.doesNotThrow(() => execFileSync(process.execPath, ['--check', f], { cwd: here, stdio: 'pipe' }), `${f} should parse`);
   }
 });
@@ -913,6 +913,28 @@ test('sparkline canvas describes the keyboard shortcuts for AT (aria-describedby
   assert.ok(/id="cellhint"[^>]*>\s*Keyboard:/.test(html), '#cellhint carries the keyboard instructions');
 });
 
+test('context-loss pill cannot overflow a narrow viewport', async () => {
+  // The pill text is ~44 chars; nowrap left:50%+translateX(-50%) would push
+  // it past both edges on small phones. It must instead wrap inside a
+  // viewport-bounded width.
+  const html = await readText('./index.html');
+  assert.ok(!/#ctxnotice \{[^}]*white-space:nowrap/.test(html), 'pill no longer nowrap (avoids edge overflow)');
+  assert.ok(/#ctxnotice \{[^}]*max-width:calc\(100vw - 28px\)/.test(html), 'pill bounded to the viewport width');
+});
+
+test('keyboard +/- zooms only while the 3D view is focused', async () => {
+  // Keyboard users who Tab to the view gained play/pause/step but had no way
+  // to zoom (wheel/pinch only). Pin the view-only gate: +/=/_/- must not
+  // hijack keys meant for panel controls, and the zoom reuses clampDist.
+  const [main, html] = await Promise.all([readText('./main.js'), readText('./index.html')]);
+  assert.ok(main.includes("e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_'"),
+    'zoom keys accept both shifted and unshifted variants');
+  assert.ok(main.includes('&& e.target === el)'), 'zoom gated to the focused WebGL canvas');
+  assert.ok(main.includes('dist = clampDist(dist * ('), 'zoom reuses the shared clampDist bounds');
+  assert.ok(html.includes("+/- zoom (view focused)"), 'visible hint documents keyboard zoom');
+  assert.ok(main.includes('+ or - to zoom'), 'canvas aria-label documents keyboard zoom');
+});
+
 test('smoke test server confines files to the repo (separator-aware traversal check)', async () => {
   // smoke.mjs serves the repo over a local ephemeral-port server; a bare
   // startsWith(ROOT) would also admit a sibling "<ROOT>-evil/…" path, so the
@@ -935,7 +957,7 @@ test('clear is bound to C and the hints agree (no shortcut-less button)', async 
   ]);
   assert.ok(main.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"),
     'C/c key clears the world');
-  assert.ok(/class="hint">drag orbit[^<]*c clear</.test(html), 'visible hint names C clear');
+  assert.ok(/class="hint">drag orbit[^<]*c clear ·/.test(html), 'visible hint names C clear');
   assert.ok(html.includes('R reseed, C clear '), '#cellhint names C clear');
   assert.ok(readme.includes('**c** clear'), 'README names the C clear shortcut');
 });
@@ -960,10 +982,12 @@ test('panel max-height uses dvh with a vh fallback (mobile chrome does not clip 
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {
   const main = await readText('./main.js');
-  assert.ok(main.includes("matchMedia('(prefers-reduced-motion: reduce)').matches"),
-    'reduced-motion check present');
-  assert.ok(/matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) spinEl\.checked = false;/.test(main),
+  assert.ok(main.includes("const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');"),
+    'reduced-motion query present');
+  assert.ok(/reducedMotion\.matches\) spinEl\.checked = false;/.test(main),
     'reduced motion unchecks the spin checkbox at startup');
+  assert.ok(main.includes("reducedMotion.addEventListener?.('change', (e) => { if (e.matches) spinEl.checked = false; });"),
+    'mid-session reduced-motion change unchecks auto-rotate live');
   const html = await readText('./index.html');
   assert.ok(/<input id="spin" type="checkbox" checked>/.test(html),
     'markup defaults spin on, so the script uncheck is load-bearing');
