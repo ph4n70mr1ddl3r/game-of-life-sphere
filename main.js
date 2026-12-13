@@ -58,11 +58,16 @@ scene.add(group);
 // samples:0 (verified in vendored EffectComposer), so cell edges would alias
 // despite antialias:true above. 4 samples is the WebGL2 sweet spot; its clone
 // (renderTarget2) inherits samples. The target is created at CSS size and
-// EffectComposer scales it by pixel ratio in setSize() — crucially, when a
-// custom target is passed the composer adopts its width/height as the CSS
-// size, so pre-scaling by pixel ratio here would double-scale on HiDPI at
-// the first resize. HalfFloatType matches the composer's default (bloom
-// chain). Pinned in test.mjs (.samples option + unscaled constructor size).
+// EffectComposer scales it by pixel ratio only in setSize()/setPixelRatio()
+// — crucially, when a custom target is passed the composer adopts its
+// width/height as the CSS size, so pre-scaling by pixel ratio here would
+// double-scale on HiDPI at the first resize. But the constructor never calls
+// setSize either, so without an explicit startup sizing (onResize() below,
+// invoked once before the first frame) the target stays at CSS resolution
+// on HiDPI displays and the final pass upscales a half-res image for the
+// whole session (until the first window resize). HalfFloatType matches the
+// composer's default (bloom chain). Pinned in test.mjs (.samples option +
+// unscaled constructor size + startup onResize call).
 const _csize = renderer.getSize(new THREE.Vector2());
 const composerTarget = new THREE.WebGLRenderTarget(
   _csize.x, _csize.y,
@@ -117,7 +122,7 @@ function showBootMessage(msg) {
 }
 // defaults are read from the DOM below (after the elements exist), so the
 // markup stays the single source of truth for initial values
-let playing = true, stepsPerSec = 0, density = 0;
+let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fraction (slider shows percent)
 // instance colors depend on (alive, age), not on the camera, so they only need
 // rewriting when simulation state actually changes — auto-rotate spins the
 // group, which leaves per-instance data untouched. Instance matrices never
@@ -273,7 +278,7 @@ function buildWorld(freq) {
 function randomize() {
   pop = 0;
   for (let i = 0; i < N; i++) {
-    const a = Math.random() < density ? 1 : 0;
+    const a = Math.random() < densityFrac ? 1 : 0;
     alive[i] = a; age[i] = a; pop += a;
   }
   gen = 0;
@@ -344,16 +349,19 @@ function drawSpark() {
   // history is capped at HISTORY_MAX samples by step(), so it *is* the
   // window — x stretches it across the full width (the line grows as
   // generations accumulate). A single sample (gen 0, just seeded/cleared)
-  // draws as a flat line at its value instead of nothing.
-  const pts = history.length === 1 ? [history[0], history[0]] : history;
+  // draws as a flat line at its value instead of nothing — handled by
+  // duplicating the lone point inline rather than allocating a copy array.
+  const single = history.length === 1;
+  const count = single ? 2 : history.length;
   let max = 20;
-  for (const p of pts) if (p > max) max = p;
+  for (const p of history) if (p > max) max = p;
   sctx.beginPath();
-  pts.forEach((p, i) => {
-    const x = 2 + (i / (pts.length - 1)) * (w - 4);
+  for (let i = 0; i < count; i++) {
+    const p = single ? history[0] : history[i];
+    const x = 2 + (i / (count - 1)) * (w - 4);
     const y = h - 3 - (p / max) * (h - 8);
     i ? sctx.lineTo(x, y) : sctx.moveTo(x, y);
-  });
+  }
   sctx.strokeStyle = '#6fd8ff';
   // scale by the backing-store ratio so the line stays 1.5 CSS px at any
   // pixel ratio; when the panel is collapsed (clientWidth 0) this would be
@@ -564,7 +572,7 @@ $('speed').addEventListener('input', (e) => {
   $('speedval').textContent = stepsPerSec + '/s';
 });
 $('density').addEventListener('input', (e) => {
-  density = +e.target.value / 100;
+  densityFrac = +e.target.value / 100;
   $('densityval').textContent = e.target.value + '%';
 });
 $('res').addEventListener('change', (e) => buildWorld(+e.target.value));
@@ -604,7 +612,7 @@ window.addEventListener('resize', onResize);
 // `value=` in the markup never leaves a stale label behind. Auto-rotate also
 // honours prefers-reduced-motion — a system setting, applied once at startup.
 stepsPerSec = +$('speed').value;
-density = +$('density').value / 100;
+densityFrac = +$('density').value / 100;
 $('speedval').textContent = stepsPerSec + '/s';
 $('densityval').textContent = $('density').value + '%';
 $('play').textContent = playing ? 'Pause' : 'Play';
@@ -671,6 +679,7 @@ function frame(now) {
 }
 
 sizeSpark();
+onResize(); // startup sizing: the EffectComposer constructor never scales the custom target by pixel ratio (see composerTarget above), so without this the first — and, absent a window resize, every — frame renders into a CSS-size target and upscales blurry on HiDPI. Idempotent: same setPixelRatio/setSize calls onResize makes on every resize; sizeSpark() just above stays a no-op second call.
 buildWorld(+$('res').value); // resolution picked in the panel (markup-selected, 362 cells today)
 // the frame loop clears the loading overlay after its first render (see
 // firstFrameDrawn) — if setup above throws (e.g. WebGL unavailable), the

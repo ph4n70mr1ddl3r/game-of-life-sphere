@@ -14,6 +14,7 @@ ES modules need to be served over HTTP (any static server works):
 ```sh
 npm test          # structural checks on the polyhedron + simulation rules (Node ≥20)
 npm start         # python3 -m http.server 8000, then open http://localhost:8000
+npm run smoke     # opt-in headless-browser interaction checks (needs playwright-core + Chromium; skips cleanly if absent)
 ```
 
 With JavaScript disabled the page shows a "JavaScript is required" note on the boot overlay instead of a blank screen.
@@ -62,4 +63,5 @@ Auto-rotate defaults to off when your system requests reduced motion.
 - `geodesic.js` — pure-math Goldberg polyhedron builder
 - `sim.js` — pure B/S rule parser + generation stepper
 - `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules, markup consistency)
+- `smoke.mjs` — opt-in headless-browser interaction checks (`npm run smoke`; skips cleanly without playwright-core/Chromium)
 - `vendor/` — three.js r170 modules + bloom addons (MIT license in `vendor/LICENSE.md`)

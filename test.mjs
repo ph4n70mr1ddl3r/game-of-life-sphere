@@ -26,9 +26,10 @@
 //     import closure, shared-material disposal, paintAt front-facing guards,
 //     paintAt pose refresh, capture-loss cleanup, context-loss recovery,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
-//     wheel deltaMode normalization, composer MSAA target, hint overlay
+//     wheel deltaMode normalization, composer MSAA target + startup resize
+//     sizing, hint overlay
 //     click-through, context-loss notice pill, auxiliary-button pointer
-//     guard, paintAt sparkline endpoint sync)
+//     guard, paintAt sparkline endpoint sync, sparkline aria-describedby)
 //   · vendored three.js revision matches the version the docs claim, and
 //     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
@@ -730,6 +731,13 @@ test('composer render target carries the MSAA samples (antialias:true alone is a
     'composer target must be CSS-sized, not pre-scaled by pixel ratio');
   assert.ok(main.includes('new EffectComposer(renderer, composerTarget)'),
     'composer constructed with the multisampled target');
+  // The constructor adopts the target's CSS size but never scales the target
+  // by pixel ratio (only setSize/setPixelRatio do) — so startup must invoke
+  // onResize() once, or HiDPI displays render half-res and upscale for the
+  // whole session until the first window resize. Pin the call site before
+  // buildWorld/first frame so a refactor can't silently drop it.
+  assert.ok(main.includes('\nonResize(); // startup sizing'),
+    'startup invokes onResize() so the composer target is pixel-ratio scaled before the first frame');
 });
 
 test('WebGL context loss surfaces and recovers (lost message, restored repaint)', async () => {
@@ -848,6 +856,18 @@ test('paintAt keeps the sparkline endpoint in sync with the pop readout', async 
     'paintAt rewrites the last history sample to the new pop');
   assert.ok(main.includes('instancesDirty = true; sparkDirty = true;'),
     'paintAt flags both the instance colors and the sparkline redraw');
+});
+
+test('sparkline canvas describes the keyboard shortcuts for AT (aria-describedby wiring)', async () => {
+  // The sparkline is role=img with an aria-label, but a canvas readout of
+  // population numbers means nothing to a screen reader without the
+  // describedby pointing at the keyboard instructions. Pin the chain so a
+  // markup edit can't silently detach it (the hint text also lives at
+  // #cellhint, which is fine — visually-hidden, not the visible .hint).
+  const html = await readText('./index.html');
+  assert.ok(html.includes('aria-describedby="cellhint"'), 'spark describes via #cellhint');
+  assert.ok(html.includes('id="cellhint"'), '#cellhint present');
+  assert.ok(/id="cellhint"[^>]*>\s*Keyboard:/.test(html), '#cellhint carries the keyboard instructions');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {
