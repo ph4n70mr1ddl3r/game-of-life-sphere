@@ -5,7 +5,9 @@ hexagons, plus exactly 12 pentagons. (All-hexagon spheres are mathematically imp
 Euler's formula `V − E + F = 2` forces the 12 pentagons, just like on a soccer ball.)
 
 The sphere is generated as the dual of a subdivided icosahedron (class-I geodesic),
-so every cell is edge-adjacent to exactly 6 others — or 5 if it's a pentagon.
+so every cell is edge-adjacent to exactly 6 others — or 5 if it's a pentagon. The
+builder also accepts frequency 1 (the 12-pentagon dodecahedron, pentagons adjacent
+to each other), but the panel offers 4–20, where pentagons are always isolated.
 
 ## Run
 

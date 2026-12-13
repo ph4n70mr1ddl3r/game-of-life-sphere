@@ -152,9 +152,17 @@
     // listener never sees it — capture descends window→element and does.
     // Uncaught runtime errors (e.g. WebGL unavailable) target window itself
     // and reach the same listener at-target.
-    window.addEventListener('error', function () {
+    window.addEventListener('error', function (e) {
+      var t = e.target;
+      // Only the module script's fetch/parse failure (target = the <script>
+      // element) and uncaught window errors (target = window) mean "the app
+      // failed to start"; an <img>/<link> error while the app boots fine must
+      // not overwrite the loading message. After the overlay is removed
+      // getElementById returns null and this is a no-op.
+      if (t !== window && !(t && t.tagName === 'SCRIPT')) return;
       var b = document.getElementById('boot');
-      if (b) b.querySelector('.bsub').textContent = 'failed to load — see console for details';
+      var sub = b && b.querySelector('.bsub');
+      if (sub) sub.textContent = 'failed to load — see console for details';
     }, true);
   </script>
   <script type="module" src="./main.js"></script>

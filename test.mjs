@@ -29,7 +29,9 @@
 //     wheel deltaMode normalization, composer MSAA target + startup resize
 //     sizing, hint overlay
 //     click-through, context-loss notice pill, auxiliary-button pointer
-//     guard, paintAt sparkline endpoint sync, sparkline aria-describedby)
+//     guard, paintAt sparkline endpoint sync, sparkline aria-describedby,
+//     boot dismissal gated on live context, boot error handler scoping,
+//     smoke-server traversal guard)
 //   · vendored three.js revision matches the version the docs claim, and
 //     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
@@ -490,7 +492,9 @@ test('vendored three.js revision matches index.html/README/version comment', asy
 test('package.json scripts point at real files', async () => {
   const pkg = JSON.parse(await readText('./package.json'));
   assert.equal(pkg.scripts.test, 'node --test test.mjs');
+  assert.equal(pkg.scripts.smoke, 'node smoke.mjs');
   await assert.doesNotReject(readText('./test.mjs'));
+  await assert.doesNotReject(readText('./smoke.mjs'));
   assert.match(pkg.scripts.start, /http\.server/);
 });
 
@@ -553,6 +557,10 @@ test('cross-file constants stay in sync (theme color, sparkline window, boot err
   // with bubbles=false) and the overlay would hang on "loading renderer…".
   assert.ok(/addEventListener\('error'[\s\S]*?\}, true\)/.test(html),
     'boot error handler must listen in the capture phase');
+  // ...and scoped to startup failures: an <img>/<link> error reported while
+  // the app boots fine must not overwrite the loading message.
+  assert.ok(html.includes("t.tagName === 'SCRIPT'"),
+    'boot error handler scoped to module-script + window errors');
 });
 
 test('import map paths resolve and every three/addons import in main.js exists', async () => {
@@ -751,6 +759,14 @@ test('WebGL context loss surfaces and recovers (lost message, restored repaint)'
   assert.ok(main.includes("addEventListener('webglcontextrestored'"), 'context-restored listener present');
   assert.ok(/instancesDirty = true; viewDirty = true; sparkDirty = true;/.test(main),
     'restore flags re-upload + repaint');
+  // While lost, render() early-returns and draws nothing — the boot overlay
+  // must survive until a restored frame actually draws, or a startup GPU
+  // reset leaves a blank canvas with the overlay (and its message) gone.
+  assert.ok(main.includes('let contextLost = false;'), 'contextLost flag declared');
+  assert.ok(main.includes('contextLost = true;') && main.includes('contextLost = false;'),
+    'contextLost tracked in both handlers');
+  assert.ok(main.includes('if (!firstFrameDrawn && !contextLost)'),
+    'boot dismissal gated on a live context');
   // the flags the restored handler assigns must be declared before it runs:
   // a GPU reset during startup must not hit a TDZ ReferenceError
   const decl = main.indexOf('let instancesDirty = true, sparkDirty = true, viewDirty = true;');
@@ -776,11 +792,14 @@ test('pointer capture loss cleans up like pointercancel (no wedged orbit/pinch)'
 
 test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)', async () => {
   // A click can land after a drag/zoom but before the next frame renders;
-  // raycasting the old pose toggles the wrong cell. paintAt must force
-  // updateCamera() first. (Behavior needs a browser; pin statically.)
+  // raycasting the old pose toggles the wrong cell. updateCamera() alone is
+  // not enough: it only sets position + matrixWorldNeedsUpdate, while
+  // Raycaster.setFromCamera reads camera.matrixWorld directly — paintAt must
+  // also call updateMatrixWorld() or the ray uses last frame's pose.
+  // (Behavior needs a browser; pin statically.)
   const main = await readText('./main.js');
-  assert.ok(/function paintAt\(e\) \{[\s\S]{0,200}?updateCamera\(\)/.test(main),
-    'paintAt calls updateCamera() before raycasting');
+  assert.ok(/function paintAt\(e\) \{[\s\S]{0,600}?updateCamera\(\)[\s\S]{0,200}?camera\.updateMatrixWorld\(\)/.test(main),
+    'paintAt calls updateCamera() + camera.updateMatrixWorld() before raycasting');
 });
 
 test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {
@@ -868,6 +887,18 @@ test('sparkline canvas describes the keyboard shortcuts for AT (aria-describedby
   assert.ok(html.includes('aria-describedby="cellhint"'), 'spark describes via #cellhint');
   assert.ok(html.includes('id="cellhint"'), '#cellhint present');
   assert.ok(/id="cellhint"[^>]*>\s*Keyboard:/.test(html), '#cellhint carries the keyboard instructions');
+});
+
+test('smoke test server confines files to the repo (separator-aware traversal check)', async () => {
+  // smoke.mjs serves the repo over a local ephemeral-port server; a bare
+  // startsWith(ROOT) would also admit a sibling "<ROOT>-evil/…" path, so the
+  // check must be separator-aware. (Behavior needs a browser to run the full
+  // smoke suite; pin the guard statically.)
+  const smoke = await readText('./smoke.mjs');
+  assert.ok(smoke.includes('file !== ROOT && !file.startsWith(ROOT + sep)'),
+    'smoke server traversal guard is separator-aware');
+  assert.ok(!/import \{[^}]*\bstat\b[^}]*\} from 'node:fs\/promises'/.test(smoke),
+    'smoke.mjs has no unused fs/promises imports');
 });
 
 test('startup honors prefers-reduced-motion by unchecking auto-rotate', async () => {

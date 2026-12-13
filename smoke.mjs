@@ -9,10 +9,10 @@
 //   npx playwright install chromium  (or set PW_EXE=/path/to/chromium)
 // A local static server is started on an ephemeral port; nothing is published.
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, extname, join, normalize } from 'node:path';
+import { dirname, extname, join, normalize, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
@@ -71,7 +71,9 @@ const server = createServer(async (req, res) => {
     let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (rel === '/') rel = '/index.html';
     const file = normalize(join(ROOT, rel));
-    if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return; }
+    // separator-aware: bare startsWith(ROOT) would also admit a sibling like
+    // "<ROOT>-evil/secret" (ROOT is a prefix of it without being its parent)
+    if (file !== ROOT && !file.startsWith(ROOT + sep)) { res.writeHead(403).end(); return; }
     const buf = await readFile(file);
     res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream' }).end(buf);
   } catch { res.writeHead(404).end('not found'); }

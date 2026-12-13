@@ -96,6 +96,10 @@ let bootPresent = true;
 // declared BEFORE the context listeners below: a GPU reset during startup
 // assigns these flags, and a not-yet-executed `let` would throw a TDZ error
 let instancesDirty = true, sparkDirty = true, viewDirty = true;
+// mirrors WebGL context liveness for the frame loop: while lost, the renderer
+// early-returns from render() (vendored three r170), so the loop must not
+// treat that no-op pass as a drawn first frame (see firstFrameDrawn below)
+let contextLost = false;
 
 // WebGL context loss (GPU reset, driver restart, too many live contexts):
 // three.js prevents the default on lose (allowing restore) and re-inits on
@@ -106,10 +110,12 @@ let instancesDirty = true, sparkDirty = true, viewDirty = true;
 // on the context-loss pill (#ctxnotice) afterwards — otherwise a post-boot
 // freeze is silent. Pinned in test.mjs.
 renderer.domElement.addEventListener('webglcontextlost', () => {
+  contextLost = true;
   showBootMessage('graphics context lost — waiting for the GPU to recover…');
   ctxEl.classList.add('show'); // post-boot there is no overlay left to say this on
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
+  contextLost = false;
   instancesDirty = true; viewDirty = true; sparkDirty = true;
   ctxEl.classList.remove('show');
 });
@@ -247,8 +253,8 @@ function buildWorld(freq) {
   // every incident cell, so quantizing at 1e7 (far finer than any corner
   // spacing — freq 20: min edge ~2.5e-2) identifies identical corners
   // without merging distinct ones. Keying by Vector3 identity would not
-  // dedup at all: main.js spreads each corner into a fresh Vector3 per
-  // cell, so identity never matches across cells.
+  // dedup here: buildWorld spreads each corner into a fresh Vector3 per
+  // cell above, so identity never matches across cells.
   const lp = [];
   const seenEdge = new Set();
   const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
@@ -419,7 +425,7 @@ el.addEventListener('pointermove', (e) => {
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size === 1) {
     // 6px click-vs-drag threshold, but never smaller than the screen size of
-    // a cell radius at the current zoom — a tap that drifts a few px rotating
+    // a cell diameter at the current zoom — a tap that drifts a few px rotating
     // the sphere would otherwise paint a cell far from the down point.
     // Cell sizes vary little (pentagons aside), so the mean r stands in for
     // any single cell; TAN_HALF_FOV/dist are camera constants, hoisted above.
@@ -479,7 +485,11 @@ function updateCamera() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function paintAt(e) {
-  updateCamera(); // the click may land before the next frame renders a drag/zoom: never raycast a stale pose
+  // the click may land before the next frame renders a drag/zoom: never raycast a stale pose.
+  // updateCamera() only sets position + matrixWorldNeedsUpdate; setFromCamera reads
+  // camera.matrixWorld directly, so refresh it or the ray uses last frame's pose.
+  updateCamera();
+  camera.updateMatrixWorld();
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
@@ -665,7 +675,11 @@ function frame(now) {
   viewDirty = false;
   updateCamera();
   composer.render();
-  if (!firstFrameDrawn) {
+  // while the context is lost the renderer's render() early-returns, so this
+  // pass drew nothing: keep the boot overlay (its .bsub already says
+  // context-lost) until a restored frame actually draws, or the user is left
+  // staring at a blank canvas with no message and no pill until restore
+  if (!firstFrameDrawn && !contextLost) {
     firstFrameDrawn = true;
     // instances and sparkline are on screen now — drop the overlay for good
     // (the error handler in index.html sets its text; with no overlay left
