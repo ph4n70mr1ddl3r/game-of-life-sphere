@@ -23,8 +23,10 @@
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
 //     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
-//     import closure, shared-material disposal, paintAt front-facing guards,
-//     paintAt pose refresh, capture-loss cleanup, context-loss recovery,
+//     import closure, shared-material disposal, paintAt front-facing guards
+//     (geometry-local face.normal lifted through the per-instance matrix),
+//     paintAt group-matrix refresh, paintAt pose refresh, capture-loss
+//     cleanup, context-loss recovery,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
 //     wheel deltaMode normalization, composer MSAA target + startup resize
 //     sizing, hint overlay
@@ -605,8 +607,10 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
   assert.ok(main.includes('1e7'), 'seam keys quantized at 1e7 (see header note)');
   // touch-action:none must also live in the stylesheet so it applies before
   // main.js runs; the sparkline canvas keeps the default (auto) behavior.
-  assert.ok(/canvas \{[^}]*touch-action:none/.test(html),
-    'stylesheet touch-action:none on canvas (pre-module)');
+  assert.ok(/canvas#gl \{ touch-action:none/.test(html),
+    'stylesheet touch-action:none on the WebGL canvas (pre-module)');
+  assert.ok(!/canvas \{[^}]*touch-action/.test(html),
+    'bare canvas rule carries no touch-action (only #gl owns gestures; #spark keeps auto)');
   assert.ok(/canvas#spark \{ touch-action:auto/.test(html),
     'sparkline canvas exempted from touch-action:none');
 });
@@ -619,6 +623,7 @@ test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reac
   assert.ok(main.includes('.tabIndex = 0'), 'canvas made tabbable');
   assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
   assert.ok(main.includes("setAttribute('aria-label'"), 'canvas labelled for AT');
+  assert.ok(main.includes("renderer.domElement.id = 'gl';"), 'WebGL canvas carries the #gl stylesheet hook');
 });
 
 test('fit caps in geodesic.js are pinned (FIT_R_FRAC, FIT_MARGIN)', async () => {
@@ -666,8 +671,8 @@ test('tabbable canvas has a visible focus ring (CSS in index.html)', async () =>
   // no :focus-visible style is invisible to keyboard users — the ring is
   // the whole point of tabIndex. Pin the stylesheet rule here.
   const html = await readText('./index.html');
-  assert.ok(/canvas:focus-visible \{[^}]*outline:/.test(html),
-    'stylesheet gives the tabbable canvas a visible focus outline');
+  assert.ok(/canvas#gl:focus-visible \{[^}]*outline:/.test(html),
+    'stylesheet gives the tabbable WebGL canvas a visible focus outline');
 });
 
 test('buildWorld disposes the shared cell material from either mesh', async () => {
@@ -689,10 +694,18 @@ test('paintAt rejects back-facing/limb hits (static pin; behavior needs a browse
   // (dot < -1e-6, i.e. not back-facing and not exactly at the limb), and the
   // hit must be nearer than the orbit distance. Dropping any one re-opens
   // the far-side/limb toggle the fallback's tolerance is meant to govern.
+  // face.normal is GEOMETRY-local in r170 (always +Z for these flat cells),
+  // so lifting it through the mesh matrixWorld alone tests the group's Z
+  // axis against the ray and rejects valid clicks at most group rotations —
+  // the per-instance matrix must compose in front of it (pinned below; the
+  // old mesh-only lift string must never come back).
   const main = await readText('./main.js');
   assert.ok(main.includes('hit.face?.normal == null'), 'face-normal guard present');
   assert.ok(main.includes('hit.instanceId == null'), 'instanceId guard present');
-  assert.ok(main.includes('transformDirection(hit.object.matrixWorld)'), 'face normal lifted to world space');
+  assert.ok(main.includes('hit.object.getMatrixAt(hit.instanceId, _m)'), 'per-instance matrix fetched for the normal lift');
+  assert.ok(main.includes('_m.multiplyMatrices(hit.object.matrixWorld, _m)'), 'instance matrix composed under the mesh world matrix');
+  assert.ok(main.includes('_nrm.copy(hit.face.normal).transformDirection(_m)'), 'face normal lifted to world space via the instance matrix');
+  assert.ok(!main.includes('transformDirection(hit.object.matrixWorld)'), 'mesh-only normal lift must not return (geometry-local normal)');
   assert.ok(main.includes('_nrm.dot(raycaster.ray.direction) >= -1e-6'), 'front-facing threshold pinned');
   assert.ok(main.includes('if (hit && hit.distance < dist)'), 'near-hemisphere distance guard pinned');
 });
@@ -796,10 +809,20 @@ test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)
   // not enough: it only sets position + matrixWorldNeedsUpdate, while
   // Raycaster.setFromCamera reads camera.matrixWorld directly — paintAt must
   // also call updateMatrixWorld() or the ray uses last frame's pose.
+  // The meshes' matrixWorld are stale the same way (auto-rotate spins the
+  // group in the frame loop, and nothing in the raycast path refreshes
+  // matrices — verified in vendored r170), and plain updateMatrixWorld()
+  // would not propagate through the dirty group (three clears the flag
+  // only on force), so paintAt force-propagates group→meshes before the
+  // fast-path raycast — the fallback's own refresh alone came too late.
   // (Behavior needs a browser; pin statically.)
   const main = await readText('./main.js');
   assert.ok(/function paintAt\(e\) \{[\s\S]{0,600}?updateCamera\(\)[\s\S]{0,200}?camera\.updateMatrixWorld\(\)/.test(main),
     'paintAt calls updateCamera() + camera.updateMatrixWorld() before raycasting');
+  assert.ok(main.includes('group.updateMatrixWorld(true);'),
+    'paintAt force-refreshes group→mesh matrices before the fast-path raycast');
+  assert.ok(main.indexOf('group.updateMatrixWorld(true);') < main.indexOf('raycaster.intersectObjects'),
+    'group refresh precedes the fast-path raycast (the fallback refresh alone is too late)');
 });
 
 test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {
@@ -860,8 +883,8 @@ test('auxiliary mouse buttons never orbit, tap, or paint (button guard + context
   // pointerup and summons the context menu on top — pin the primary-button
   // filter at pointerdown and the canvas contextmenu suppression.
   const main = await readText('./main.js');
-  assert.ok(main.includes("if (e.button !== 0 && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;"),
-    'pointerdown filters to primary buttons (touch/pen pass: button is -1 there)');
+  assert.ok(main.includes("if (e.button !== 0 && e.pointerType !== 'touch') return;"),
+    'pointerdown filters to primary contact (mouse/pen button 0; touch always passes; pen barrel/eraser rejected)');
   assert.ok(main.includes("el.addEventListener('contextmenu', (e) => e.preventDefault())"),
     'context menu suppressed on the orbit canvas');
 });

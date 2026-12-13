@@ -24,6 +24,7 @@ renderer.toneMappingExposure = 1.15;
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
 renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause.');
+renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -406,10 +407,11 @@ const pinchDist = () => {
 };
 
 el.addEventListener('pointerdown', (e) => {
-  // only the primary button/stylus barrel (button 0 for mouse, -1 for touch)
-  // orbits or taps: a right/middle press would otherwise toggle a cell on
-  // pointerup (and summon the context menu on top)
-  if (e.button !== 0 && e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+  // only primary contact orbits or taps: mouse/pen button 0, touch (button
+  // -1 or 0 by browser). A right/middle mouse press — or a pen barrel/eraser
+  // press (button 2/5) — would otherwise toggle a cell on pointerup (and
+  // summon the context menu on top)
+  if (e.button !== 0 && e.pointerType !== 'touch') return;
   // a failed capture must not abort the handler (the pointer would never be
   // tracked, so the following move/up — including tap-to-toggle — would
   // silently do nothing); tracking proceeds without capture
@@ -492,6 +494,11 @@ function paintAt(e) {
   camera.updateMatrixWorld();
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+  // the meshes' matrixWorld are just as stale as the camera was: auto-rotate
+  // spins `group` in the frame loop, and nothing in the raycast path refreshes
+  // matrices (verified in vendored r170) — force-propagate group→meshes once
+  // per click so both the fast path and the fallback test the rendered pose
+  group.updateMatrixWorld(true);
   // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
   // so a click aimed at a seam between cells must not fall through and toggle
   // a cell on the far side — intersectObjects returns hits sorted by distance
@@ -504,12 +511,19 @@ function paintAt(e) {
   // perpendicular to it) and its zero-area hit is not a reliable "aimed at
   // this cell" signal, so limb clicks fall to the fallback below, which is
   // guarded by a perpendicular-distance tolerance instead.
+  // face.normal is GEOMETRY-local in r170 (computed from the flat polygon's
+  // local vertices — always +Z here), so the mesh matrixWorld alone does NOT
+  // lift it to world space: the per-instance matrix must compose in front of
+  // it. (The old mesh-only lift compared the group's Z axis against the ray,
+  // rejecting valid clicks at random group rotations.)
   const hits = raycaster.intersectObjects([hexMesh, pentMesh]);
   let hit = hits.length ? hits[0] : null;
   if (hit) {
     if (hit.face?.normal == null || hit.instanceId == null) hit = null;
     else {
-      _nrm.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+      hit.object.getMatrixAt(hit.instanceId, _m);
+      _m.multiplyMatrices(hit.object.matrixWorld, _m);
+      _nrm.copy(hit.face.normal).transformDirection(_m);
       if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // back-facing-or-limb: let the fallback decide
     }
   }
@@ -526,7 +540,7 @@ function paintAt(e) {
     // empty space and should do nothing. (Comparing center directions
     // instead would always find a "nearby" center somewhere on the sphere —
     // including the far side — even for clicks on empty space.)
-    group.updateMatrixWorld();
+    // (group.matrixWorld was refreshed above, before the fast-path raycast.)
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
     let best = Infinity;
     cellIndex = -1;
@@ -692,8 +706,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-sizeSpark();
-onResize(); // startup sizing: the EffectComposer constructor never scales the custom target by pixel ratio (see composerTarget above), so without this the first — and, absent a window resize, every — frame renders into a CSS-size target and upscales blurry on HiDPI. Idempotent: same setPixelRatio/setSize calls onResize makes on every resize; sizeSpark() just above stays a no-op second call.
+onResize(); // startup sizing: the EffectComposer constructor never scales the custom target by pixel ratio (see composerTarget above), so without this the first — and, absent a window resize, every — frame renders into a CSS-size target and upscales blurry on HiDPI. onResize also sizes the sparkline, so no separate startup sizeSpark() call is needed.
 buildWorld(+$('res').value); // resolution picked in the panel (markup-selected, 362 cells today)
 // the frame loop clears the loading overlay after its first render (see
 // firstFrameDrawn) — if setup above throws (e.g. WebGL unavailable), the
