@@ -23,7 +23,7 @@ renderer.toneMappingExposure = 1.15;
 // handler skips those, leaving keyboard-only users with no play/pause at all.
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
-renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, + or - to zoom.');
+  renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, S or Right Arrow to step, R to reseed, C to clear, + or - to zoom while this view is focused.');
 renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
 document.body.appendChild(renderer.domElement);
 
@@ -293,6 +293,7 @@ function randomize() {
     alive[i] = a; age[i] = a; pop += a;
   }
   gen = 0;
+  acc = 0; // drop any banked fractional step so a reseed doesn't immediately tick
   instancesDirty = true; sparkDirty = true;
   history = [pop]; // seed the sparkline so gen 0 already shows its population
 }
@@ -300,7 +301,8 @@ function randomize() {
 function clearWorld() {
   alive.fill(0); age.fill(0);
   pop = 0;
-  gen = 0; history = [0]; // one 0-point baseline so the sparkline shows a flat line at gen 0
+  gen = 0; acc = 0; // drop any banked fractional step so clear stays settled
+  history = [0]; // one 0-point baseline so the sparkline shows a flat line at gen 0
   instancesDirty = true; sparkDirty = true;
 }
 
