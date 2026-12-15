@@ -117,6 +117,11 @@ renderer.domElement.addEventListener('webglcontextlost', () => {
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   contextLost = false;
+  // instance matrices are written once in buildWorld; after a GPU reset the
+  // renderer must re-upload them too, not just the colors/spark/view.
+  for (const mesh of [hexMesh, pentMesh]) {
+    if (mesh) mesh.instanceMatrix.needsUpdate = true;
+  }
   instancesDirty = true; viewDirty = true; sparkDirty = true;
   ctxEl.classList.remove('show');
 });
@@ -459,6 +464,7 @@ el.addEventListener('pointerup', endPointer);
 // and the stale entry would wedge orbit/pinch until the next pointerdown.
 // Pinned in test.mjs.
 const cancelPointer = (e) => {
+  if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
   dragged = true; // suppress any following up-as-tap until the next pointerdown resets it
   if (pointers.size >= 2) pinchD = pinchDist(); // re-baseline on the survivors (see endPointer)

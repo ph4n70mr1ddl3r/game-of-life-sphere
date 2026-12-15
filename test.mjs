@@ -773,6 +773,8 @@ test('WebGL context loss surfaces and recovers (lost message, restored repaint)'
   assert.ok(main.includes("addEventListener('webglcontextrestored'"), 'context-restored listener present');
   assert.ok(/instancesDirty = true; viewDirty = true; sparkDirty = true;/.test(main),
     'restore flags re-upload + repaint');
+  assert.ok(main.includes('mesh.instanceMatrix.needsUpdate = true;'),
+    'restore re-uploads instance matrices (written once in buildWorld, lost on GPU reset)');
   // While lost, render() early-returns and draws nothing — the boot overlay
   // must survive until a restored frame actually draws, or a startup GPU
   // reset leaves a blank canvas with the overlay (and its message) gone.

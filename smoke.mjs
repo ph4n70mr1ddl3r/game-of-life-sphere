@@ -224,7 +224,7 @@ try {
   const ctx2 = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 700, height: 540 } });
   const page2 = await ctx2.newPage();
   await page2.goto(url, { waitUntil: 'networkidle' });
-  await page2.waitForTimeout(800);
+  await wait(800);
   ok('prefers-reduced-motion unchecks auto-rotate', await page2.evaluate(() => document.getElementById('spin').checked === false));
   await ctx2.close();
 } finally {
