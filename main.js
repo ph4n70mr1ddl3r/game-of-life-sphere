@@ -199,7 +199,6 @@ function buildWorld(freq) {
   alive = new Uint8Array(N);
   age = new Uint16Array(N);
   scratch = new Uint8Array(N);
-  gen = 0; pop = 0; history = [];
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff, roughness: 0.55, metalness: 0.12, flatShading: true,
