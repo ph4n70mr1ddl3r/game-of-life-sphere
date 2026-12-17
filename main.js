@@ -23,7 +23,7 @@ renderer.toneMappingExposure = 1.15;
 // handler skips those, leaving keyboard-only users with no play/pause at all.
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
-  renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, S or Right Arrow to step, R to reseed, C to clear, + or - to zoom while this view is focused.');
+renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, S or Right Arrow to step, R to reseed, C to clear, + or - to zoom while this view is focused.');
 renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
 document.body.appendChild(renderer.domElement);
 
@@ -89,6 +89,10 @@ let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
 let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
 let gen = 0, pop = 0, history = [];
+// fractional step accumulator for the frame loop (only the sub-step remainder
+// is kept); declared with the sim state because randomize()/clearWorld() reset
+// it to 0 so a reseed/clear cannot fire a banked step immediately
+let acc = 0;
 // boot-overlay ownership: the frame loop removes #boot after its first render
 // (see firstFrameDrawn below); showBootMessage updates it only while the
 // original still exists, so a context loss after a good frame cannot
@@ -312,8 +316,9 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  // history is capped at HISTORY_MAX samples here, so it *is* the sparkline window
-  if (history.length > HISTORY_MAX) history.splice(0, history.length - HISTORY_MAX);
+  // history is capped at HISTORY_MAX samples here (one append per step, so a
+  // single shift is enough) and is the sparkline window
+  if (history.length > HISTORY_MAX) history.shift();
   sparkDirty = true; // redrawn once per frame, not once per step
 }
 
@@ -647,7 +652,8 @@ window.addEventListener('resize', onResize);
 // initial control values come from the markup (single source of truth): the
 // slider positions drive both the state and their labels, so editing a
 // `value=` in the markup never leaves a stale label behind. Auto-rotate also
-// honours prefers-reduced-motion — a system setting, applied once at startup.
+// honours prefers-reduced-motion — applied at startup and kept live as the
+// system setting changes (see the listener below).
 stepsPerSec = +$('speed').value;
 densityFrac = +$('density').value / 100;
 $('speedval').textContent = stepsPerSec + '/s';
@@ -668,7 +674,7 @@ function updateHud() {
   if (pop !== lastPop) { popEl.textContent = pop; lastPop = pop; }
 }
 
-let last = performance.now(), acc = 0;
+let last = performance.now();
 // Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The
 // frame loop clamps dt (and drops banked steps), but `last` keeps its old
 // value across the hidden span — re-baseline it here so the first visible

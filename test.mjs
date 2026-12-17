@@ -16,9 +16,9 @@
 //     orients ring-aligned without mirroring
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
-//   · index.html stays consistent with main.js/sim.js (ids, rule presets,
-//     resolution labels, initial slider labels, exactly-one-selected rules
-//     and resolutions, theme-color vs scene background, HISTORY_MAX vs
+//   · index.html stays consistent with main.js/sim.js (ids, rule presets +
+//     labels, resolution labels, initial slider labels, exactly-one-selected
+//     rules and resolutions, theme-color vs scene background, HISTORY_MAX vs
 //     README, capture-phase boot error handler, mouse-click blur,
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
@@ -26,8 +26,9 @@
 //     import closure, shared-material disposal, paintAt front-facing guards
 //     (geometry-local face.normal lifted through the per-instance matrix),
 //     paintAt group-matrix refresh, paintAt pose refresh, capture-loss
-//     cleanup, context-loss recovery,
-//     clear shortcut + hint sync, no dead manifest, dvh panel sizing,
+//     clearance, context-loss recovery,
+//     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
+//     no dead manifest, dvh panel sizing,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
 //     wheel deltaMode normalization, composer MSAA target + startup resize
 //     sizing, hint overlay
@@ -443,6 +444,14 @@ test('every rule preset in index.html parses', async () => {
   assert.ok(rules.length >= 1, 'sanity: found the selected rule');
   assert.equal(new Set(all).size, all.length, 'duplicate rule preset values');
   for (const r of all) assert.doesNotThrow(() => parseRule(r), `rule preset ${r} does not parse`);
+  // labels must name their own rule and not end in a dangling separator
+  // (e.g. the old "Seeds — B2/S—" typo)
+  const labels = [...html.matchAll(/<option value="(B[^"]*)"(?: selected)?>([^<]+)<\/option>/g)];
+  assert.equal(labels.length, all.length, 'sanity: found a label for every rule preset');
+  for (const [, value, label] of labels) {
+    assert.ok(label.includes(value), `rule preset label "${label}" should name ${value}`);
+    assert.ok(!/—\s*$/.test(label), `rule preset label "${label}" has a dangling dash`);
+  }
   // exactly one selected — a second `selected` silently makes the browser
   // pick the last, and the README's "Default is Hex Life B2/S34" would lie
   assert.equal(rules.length, 1, `expected exactly one selected rule preset, found ${rules.length}`);
@@ -947,6 +956,20 @@ test('smoke test server confines files to the repo (separator-aware traversal ch
     'smoke server traversal guard is separator-aware');
   assert.ok(!/import \{[^}]*\bstat\b[^}]*\} from 'node:fs\/promises'/.test(smoke),
     'smoke.mjs has no unused fs/promises imports');
+});
+
+test('reseed/clear reset the step accumulator (no immediate ghost step)', async () => {
+  // A banked fractional step from before Reset must not fire on the next
+  // frame after gen returns to 0; the accumulator is also declared with the
+  // sim state so the reset helpers can never hit a TDZ error.
+  const main = await readText('./main.js');
+  const rand = main.slice(main.indexOf('function randomize()'), main.indexOf('function clearWorld()'));
+  const clear = main.slice(main.indexOf('function clearWorld()'), main.indexOf('function step()'));
+  assert.ok(rand.includes('acc = 0;'), 'randomize resets the step accumulator');
+  assert.ok(clear.includes('acc = 0;'), 'clearWorld resets the step accumulator');
+  const decl = main.indexOf('let acc = 0;');
+  assert.ok(decl !== -1 && decl < main.indexOf('function randomize()'),
+    'acc is declared before the reset helpers');
 });
 
 test('clear is bound to C and the hints agree (no shortcut-less button)', async () => {

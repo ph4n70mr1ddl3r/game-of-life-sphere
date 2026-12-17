@@ -1,4 +1,4 @@
-# HexaSphere — Game of Life on a hexagonal sphere
+# HexaSphere — Conway-style Game of Life on a hexagonal sphere
 
 Conway-style cellular automaton running on a **Goldberg polyhedron**: a sphere tiled with
 hexagons, plus exactly 12 pentagons. (All-hexagon spheres are mathematically impossible —
