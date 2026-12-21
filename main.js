@@ -153,7 +153,7 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // (see sim.js stepGeneration); only the masks are kept — nothing reads the
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
-const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+let TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 const MAX_STEPS_PER_FRAME = 8; // catch-up bound; excess is dropped, never banked
 const HISTORY_MAX = 140; // sparkline window, in generations
 
