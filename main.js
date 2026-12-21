@@ -375,7 +375,7 @@ function drawSpark() {
   const count = single ? 2 : history.length;
   // Use the maximum population seen, with a floor of 2 so the sparkline
   // is never completely flat when there's at least one live cell.
-  let max = 20;
+  let max = 2;
   for (const p of history) if (p > max) max = p;
   sctx.beginPath();
   for (let i = 0; i < count; i++) {
