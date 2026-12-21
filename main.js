@@ -560,8 +560,8 @@ function paintAt(e) {
     let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
-      if (D.dot(_nrm.copy(cells[i].n).transformDirection(group.matrixWorld)) > 0) continue;
-      _P.copy(cells[i].n).applyMatrix4(group.matrixWorld);
+      if (D.dot(cells[i].n) > 0) continue;
+      _P.copy(cells[i].n);
       _rel.subVectors(_P, O);
       const along = _rel.dot(D);
       if (along <= 0) continue;
