@@ -32,6 +32,18 @@ export function parseRule(s) {
  * and rebuilds them when the preset changes.
  */
 const MAX_AGE = 0xffff;
+/**
+ * Convert a parsed rule's count Sets into bitmasks for the hot loop.
+ * `(mask >> cnt) & 1` tests whether neighbor count `cnt` is in the set.
+ * Using bitmasks avoids a Set lookup per cell: the per-generation step runs
+ * per cell, and the bit test is O(1) vs a Set's O(1) average but with higher
+ * constant factor from hashing.
+ */
+export function ruleMasks(rule) {
+  const mask = (set) => { let m = 0; for (const c of set) m |= 1 << c; return m; };
+  return { B: mask(rule.B), S: mask(rule.S) };
+}
+
 export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
   const N = alive.length;
   let pop = 0;
@@ -39,6 +51,8 @@ export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
     const nb = cells[i].neighbors;
     let cnt = 0;
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
+    // `(ruleS >> cnt) & 1` : birth if alive, survival if dead — the bit at
+    // position `cnt` is 1 iff `cnt` is in the rule's survival/birth set.
     scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
     age[i] = scratch[i] ? Math.min(age[i] + 1, MAX_AGE) : 0;
@@ -47,12 +61,4 @@ export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
   return pop;
 }
 
-/**
- * Convert a parsed rule's count Sets into the bitmasks stepGeneration takes.
- * @param {{B: Set<number>, S: Set<number>}} rule
- * @returns {{B: number, S: number}} bit c set = count c is in the set
- */
-export function ruleMasks(rule) {
-  const mask = (set) => { let m = 0; for (const c of set) m |= 1 << c; return m; };
-  return { B: mask(rule.B), S: mask(rule.S) };
-}
+

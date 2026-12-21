@@ -334,11 +334,12 @@ const C_MID  = new THREE.Color(0x6f9dff);
 const C_OLD  = new THREE.Color(0x6a3ee8);
 
 function updateInstances() {
-  // Visual gradient: dead→bright aqua newborn→light blue middle→violet elder.
+  // Visual gradient: dead (dark) → bright aqua newborn → light blue middle → violet elder.
   // Age 1 = newborn bright (C_NEW).
-  // Ages 2–6 gradually transition toward mid-blue (C_MID).
-  // Age 7+ transition toward oldest-violet (C_OLD), fully saturated by age 22.
-  // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around.
+  // Ages 2–6 gradually transition toward mid-blue (C_MID) via linear interpolation.
+  // Ages 7–22 transition toward oldest-violet (C_OLD), fully saturated by age 22.
+  // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around; visually,
+  // cells saturate at age 22 long before the Uint16 limit matters.
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
@@ -525,7 +526,7 @@ function paintAt(e) {
   // so a click aimed at a seam between cells must not fall through and toggle
   // a cell on the far side — intersectObjects returns hits sorted by distance
   // (three r170) and we only accept hits nearer than `dist` (the camera's
-  // distance to the origin), i.e. the near hemisphere; the fallback below
+  // distance from sphere origin), i.e. the near hemisphere; the fallback below
   // then picks the nearest front cell. All three guards matter: the material
   // is FrontSide (the default), so back-facing triangles never intersect —
   // hits[0] can only be back-facing when the click is on a cell exactly at
@@ -546,11 +547,17 @@ function paintAt(e) {
       hit.object.getMatrixAt(hit.instanceId, _m);
       _m.multiplyMatrices(hit.object.matrixWorld, _m);
       _nrm.copy(hit.face.normal).transformDirection(_m);
+      // `_nrm.dot(raycaster.ray.direction) >= -1e-6` rejects back-facing or
+      // limb-edge hits; only accept when the face normal has a meaningful
+      // forward component toward the ray (dot < -1e-6 means front-facing).
       if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // back-facing-or-limb: let the fallback decide
     }
   }
   let cellIndex;
-  if (hit && hit.distance < dist) { // dist = camera-to-origin distance: near hemisphere only
+  // `dist` = camera distance from sphere origin; hits with `hit.distance >= dist`
+  // are on the far hemisphere or beyond and are rejected so only near-hemisphere
+  // cells can be toggled by a click.
+  if (hit && hit.distance < dist) {
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the
