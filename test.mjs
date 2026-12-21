@@ -843,8 +843,10 @@ test('frame loop: idle-skip, step banking guard, visibility re-baseline', async 
   // visibility handler re-baselines `last` so the first visible frame is
   // honest. All three are static pins — behavior needs a browser.
   const main = await readText('./main.js');
-  assert.ok(main.includes('if (!playing && !spinning && !instancesDirty && !sparkDirty && !viewDirty'),
+  assert.ok(main.includes("const idleSkip = !playing && !spinning && !instancesDirty && !sparkDirty"),
     'idle-skip condition present (paused + clean flags skip the redraw)');
+  assert.ok(main.includes('if (idleSkip)'),
+    'idle-skip if-guard present');
   assert.ok(main.includes('const MAX_STEPS_PER_FRAME = 8;'), 'catch-up bound pinned');
   assert.ok(main.includes('acc = Math.max(0, acc - Math.floor(acc));'),
     'banked steps dropped, only the sub-step remainder kept');

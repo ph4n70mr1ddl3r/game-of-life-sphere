@@ -154,7 +154,9 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
 let TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-const MAX_STEPS_PER_FRAME = 8; // catch-up bound; excess is dropped, never banked
+const MAX_STEPS_PER_FRAME = 8; // catch-up bound: caps steps per frame to prevent
+  // spiral after a background tab; banking the fractional remainder (line 711)
+  // is intentional and safe — the cap + frac-keep together ensure steady catch-up.
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
@@ -699,7 +701,12 @@ function frame(now) {
   // (which also sets viewDirty), and a tap's paintAt sets neither — it relies
   // on the next frame's instancesDirty/render, which this skip respects.
   const spinning = spinEl.checked && pointers.size === 0;
-  if (!playing && !spinning && !instancesDirty && !sparkDirty && !viewDirty && !(gen !== lastGen || pop !== lastPop)) {
+  // idle-skip: skip redraw when paused/clean so a static frame isn't re-rendered
+  // (burns GPU/battery). The final clause ensures we don't skip if the HUD
+  // values are already stale from the last render cycle.
+  const idleSkip = !playing && !spinning && !instancesDirty && !sparkDirty
+    && !viewDirty && gen === lastGen && pop === lastPop;
+  if (idleSkip) {
     requestAnimationFrame(frame);
     return;
   }
