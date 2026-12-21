@@ -51,8 +51,9 @@ export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
     const nb = cells[i].neighbors;
     let cnt = 0;
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
-    // `(ruleS >> cnt) & 1` : birth if alive, survival if dead — the bit at
-    // position `cnt` is 1 iff `cnt` is in the rule's survival/birth set.
+    // `(ruleS >> cnt) & 1` : survival if alive (cnt in rule's S set),
+    // `(ruleB >> cnt) & 1` : birth if dead (cnt in rule's B set).
+    // The stepper reads masks: alive cells test survival, dead cells test birth.
     scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
     age[i] = scratch[i] ? Math.min(age[i] + 1, MAX_AGE) : 0;

@@ -336,17 +336,21 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
 function updateInstances() {
   // Visual gradient: dead (dark) → bright aqua newborn → light blue middle → violet elder.
   // Age 1 = newborn bright (C_NEW).
-  // Ages 2–6 gradually transition toward mid-blue (C_MID) via linear interpolation.
-  // Ages 7–22 transition toward oldest-violet (C_OLD), fully saturated by age 22.
+  // Ages 2–6: linearly interpolate from C_NEW toward C_MID (fully at C_MID by age 6).
+  // Ages 7–22: additionally interpolate from C_MID toward C_OLD (fully at C_OLD by age 22).
   // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around; visually,
   // cells saturate at age 22 long before the Uint16 limit matters.
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
       const a = age[i];
+      // Stage 1 (ages 2–6): new-born aqua → mid-blue
+      const t1 = Math.min(1, (a - 1) / 5);           // 0 at age 1, 1 at age 6
+      // Stage 2 (ages 7–22): mid-blue → oldest-violet
+      const t2 = Math.min(1, (a - 6) / 16);          // 0 at age 6, 1 at age 22
       _c.copy(C_NEW);
-      if (a > 1) _c.lerp(C_MID, Math.min(1, (a - 1) / 5));
-      if (a > 6) _c.lerp(C_OLD, Math.min(1, (a - 6) / 16));
+      _c.lerp(C_MID, t1);
+      _c.lerp(C_OLD, t2);
     } else {
       _c.copy(C_DEAD);
     }
