@@ -345,9 +345,9 @@ function updateInstances() {
     if (alive[i]) {
       const a = age[i];
       // Stage 1 (ages 2–6): new-born aqua → mid-blue
-      const t1 = Math.min(1, (a - 1) / 5);           // 0 at age 1, 1 at age 6
+      const t1 = Math.min(1, Math.max(0, (a - 1) / 5));           // 0 at age 1, 1 at age 6
       // Stage 2 (ages 7–22): mid-blue → oldest-violet
-      const t2 = Math.min(1, (a - 6) / 16);          // 0 at age 6, 1 at age 22
+      const t2 = Math.min(1, Math.max(0, (a - 6) / 16));          // 0 at age 6, 1 at age 22
       _c.copy(C_NEW);
       _c.lerp(C_MID, t1);
       _c.lerp(C_OLD, t2);
