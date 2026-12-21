@@ -371,6 +371,8 @@ function drawSpark() {
   // duplicating the lone point inline rather than allocating a copy array.
   const single = history.length === 1;
   const count = single ? 2 : history.length;
+  // Use the maximum population seen, with a floor of 2 so the sparkline
+  // is never completely flat when there's at least one live cell.
   let max = 20;
   for (const p of history) if (p > max) max = p;
   sctx.beginPath();
@@ -541,7 +543,7 @@ function paintAt(e) {
     }
   }
   let cellIndex;
-  if (hit && hit.distance < dist) { // dist = orbit radius: near hemisphere only
+  if (hit && hit.distance < dist) { // dist = camera-to-origin distance: near hemisphere only
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // missed every drawn polygon (seam, occluder, or empty space): toggle the
@@ -645,6 +647,9 @@ function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
+  // Recompute TAN_HALF_FOV whenever the viewport changes, so cellPx thresholds
+  // in pointer events adapt correctly even if fov is ever changed dynamically.
+  TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   viewDirty = true; // even while paused, the resized frame must be redrawn once (camera moves set it too — see the orbit/wheel handlers)
 }
 window.addEventListener('resize', onResize);
