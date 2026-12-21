@@ -17,10 +17,10 @@ export function parseRule(s) {
 /**
  * Advance one generation in place.
  * `alive`, `age`, and `scratch` are Uint8Array/Uint16Array views of length N;
- * `cells` supplies `neighbors` per index. Ages clamp at 0xffff (so the
+ * `cells` supplies `neighbors` per index. Ages clamp at MAX_AGE (so the
  * Uint16 never wraps newborn-bright) and reset to 0 on death — visually they
  * saturate at age 22 (main.js lerps newborn→mid by age 6, then mid→oldest
- * color by age 22), long before the 0xffff clamp matters; a click-seeded
+ * color by age 22), long before the MAX_AGE clamp matters; a click-seeded
  * live cell starts at age 1 (see main.js), newborns enter at age 1.
  * @param {number} ruleB bitmask of birth counts (bit c set = born with c neighbors)
  * @param {number} ruleS bitmask of survival counts
@@ -31,6 +31,7 @@ export function parseRule(s) {
  * avoids a Set lookup per cell. main.js caches the masks in `ruleB`/`ruleS`
  * and rebuilds them when the preset changes.
  */
+const MAX_AGE = 0xffff;
 export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
   const N = alive.length;
   let pop = 0;
@@ -40,7 +41,7 @@ export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
     scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
-    age[i] = scratch[i] ? Math.min(age[i] + 1, 0xffff) : 0;
+    age[i] = scratch[i] ? Math.min(age[i] + 1, MAX_AGE) : 0;
   }
   alive.set(scratch);
   return pop;
