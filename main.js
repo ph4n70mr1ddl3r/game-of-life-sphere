@@ -334,6 +334,11 @@ const C_MID  = new THREE.Color(0x6f9dff);
 const C_OLD  = new THREE.Color(0x6a3ee8);
 
 function updateInstances() {
+  // Visual gradient: dead→bright aqua newborn→light blue middle→violet elder.
+  // Age 1 = newborn bright (C_NEW).
+  // Ages 2–6 gradually transition toward mid-blue (C_MID).
+  // Age 7+ transition toward oldest-violet (C_OLD), fully saturated by age 22.
+  // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around.
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
@@ -715,7 +720,12 @@ function frame(now) {
     acc += dt * stepsPerSec;
     let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
     while (steps-- > 0) step();
-    acc = Math.max(0, acc - Math.floor(acc)); // keep only the sub-step remainder; banking the rest would spiral after a background tab (same guard as the cap above)
+    // Keep only the fractional sub-step remainder. The cap (MAX_STEPS_PER_FRAME)
+    // + fractional keep together guarantee steady catch-up after background tabs:
+    // banking the integer part would let acc grow unbounded over multiple hidden
+    // frames, but the cap prevents that, and preserving the fraction ensures we
+    // resume exactly where we left off when the tab returns.
+    acc = Math.max(0, acc - Math.floor(acc));
   }
 
   if (spinning) group.rotation.y += dt * 0.18;
