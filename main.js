@@ -227,9 +227,11 @@ function buildWorld(freq) {
   // placement never changes after this: write each instance matrix exactly
   // once (StaticDrawUsage, the default) and only rewrite colors as the
   // sim evolves (DynamicDrawUsage, set below)
-  // setColorAt once per instance so instanceColor exists (and can be marked
-  // dynamic + flagged for upload) before updateInstances() runs below;
-  // updateInstances() immediately overwrites these with the real colors
+  // setColorAt once per instance so instanceColor buffer exists (and can be
+  // marked dynamic + flagged for upload) before updateInstances() runs below;
+  // updateInstances() immediately overwrites these with the real per-cell colors.
+  // A white placeholder ensures the GPU buffer is allocated even if freq=1
+  // (pentagons-only) would otherwise have zero hex instances.
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
@@ -336,18 +338,21 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
 function updateInstances() {
   // Visual gradient: dead (dark) → bright aqua newborn → light blue middle → violet elder.
   // Age 1 = newborn bright (C_NEW).
-  // Ages 2–6: linearly interpolate from C_NEW toward C_MID (fully at C_MID by age 6).
-  // Ages 7–22: additionally interpolate from C_MID toward C_OLD (fully at C_OLD by age 22).
+  // Stage 1 (ages 2–6): linearly interpolate from C_NEW toward C_MID (fully at C_MID by age 6).
+  // Stage 2 (ages 7–22): additionally interpolate from C_MID toward C_OLD (fully at C_OLD by age 22).
   // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around; visually,
   // cells saturate at age 22 long before the Uint16 limit matters.
+  // The two-stage lerp ensures smooth progression: newborn→mid-blue→oldest-violet.
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
       const a = age[i];
       // Stage 1 (ages 2–6): new-born aqua → mid-blue
-      const t1 = Math.min(1, Math.max(0, (a - 1) / 5));           // 0 at age 1, 1 at age 6
+      //   t1 = 0 at age 1, t1 = 1 at age 6
+      const t1 = Math.min(1, Math.max(0, (a - 1) / 5));
       // Stage 2 (ages 7–22): mid-blue → oldest-violet
-      const t2 = Math.min(1, Math.max(0, (a - 6) / 16));          // 0 at age 6, 1 at age 22
+      //   t2 = 0 at age 6, t2 = 1 at age 22
+      const t2 = Math.min(1, Math.max(0, (a - 6) / 16));
       _c.copy(C_NEW);
       _c.lerp(C_MID, t1);
       _c.lerp(C_OLD, t2);

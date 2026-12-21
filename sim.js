@@ -45,6 +45,9 @@ export function ruleMasks(rule) {
 }
 
 export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
+  // `scratch` is a per-cell work buffer: each cell's birth/survival result
+  // is written here, then all at once copied to the `alive` array via `alive.set()`.
+  // Using a shared scratch array avoids allocating per-cell Uint8Array each generation.
   const N = alive.length;
   let pop = 0;
   for (let i = 0; i < N; i++) {
