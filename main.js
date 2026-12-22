@@ -702,6 +702,15 @@ function updateHud() {
   if (pop !== lastPop) { popEl.textContent = pop; lastPop = pop; }
 }
 
+// Returns true when the frame is static enough that the idle-skip guard
+// should prevent a redraw: paused, not spinning, no pending instance/spark/
+// view updates, and HUD values match the last render cycle.
+function isRedrawIdle() {
+  return !playing && !spinning
+    && !instancesDirty && !sparkDirty && !viewDirty
+    && gen === lastGen && pop === lastPop;
+}
+
 let last = performance.now();
 // Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The
 // frame loop clamps dt (and drops banked steps), but `last` keeps its old
@@ -731,16 +740,14 @@ function frame(now) {
     requestAnimationFrame(frame);
     return;
   }
-
   if (playing) {
     acc += dt * stepsPerSec;
     let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
     while (steps-- > 0) step();
-    // Keep only the fractional sub-step remainder. The cap (MAX_STEPS_PER_FRAME)
-    // + fractional-remainder keep together guarantee steady catch-up after
-    // background tabs: the cap prevents unbounded step accumulation, and
-    // preserving the fraction ensures we resume exactly where we left off when
-    // the tab returns.
+    // Keep only the fractional sub-step remainder. The cap + fractional-remainder
+    // together guarantee steady catch-up after background tabs: the cap prevents
+    // unbounded step accumulation, and preserving the fraction ensures we resume
+    // exactly where we left off when the tab returns.
     acc = Math.max(0, acc - Math.floor(acc));
   }
 
