@@ -702,15 +702,6 @@ function updateHud() {
   if (pop !== lastPop) { popEl.textContent = pop; lastPop = pop; }
 }
 
-// Returns true when the frame is static enough that the idle-skip guard
-// should prevent a redraw: paused, not spinning, no pending instance/spark/
-// view updates, and HUD values match the last render cycle.
-function isRedrawIdle() {
-  return !playing && !spinning
-    && !instancesDirty && !sparkDirty && !viewDirty
-    && gen === lastGen && pop === lastPop;
-}
-
 let last = performance.now();
 // Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The
 // frame loop clamps dt (and drops banked steps), but `last` keeps its old
