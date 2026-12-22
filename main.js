@@ -154,9 +154,9 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
 let TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-const MAX_STEPS_PER_FRAME = 8; // catch-up bound: caps steps per frame to prevent
-  // spiral after a background tab; banking the fractional remainder (line 711)
-  // is intentional and safe — the cap + frac-keep together ensure steady catch-up.
+const MAX_STEPS_PER_FRAME = 8; // cap on steps per frame to prevent spiral after
+  // a background tab. The cap + fractional-remainder keep together ensure
+  // steady catch-up when the tab becomes visible again.
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
@@ -737,10 +737,10 @@ function frame(now) {
     let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
     while (steps-- > 0) step();
     // Keep only the fractional sub-step remainder. The cap (MAX_STEPS_PER_FRAME)
-    // + fractional keep together guarantee steady catch-up after background tabs:
-    // banking the integer part would let acc grow unbounded over multiple hidden
-    // frames, but the cap prevents that, and preserving the fraction ensures we
-    // resume exactly where we left off when the tab returns.
+    // + fractional-remainder keep together guarantee steady catch-up after
+    // background tabs: the cap prevents unbounded step accumulation, and
+    // preserving the fraction ensures we resume exactly where we left off when
+    // the tab returns.
     acc = Math.max(0, acc - Math.floor(acc));
   }
 
