@@ -13,6 +13,8 @@ const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin'), ctxEl = $('ctxnoti
 // antialias:true only AA's the default framebuffer — a no-op here because the
 // scene renders through the composer into an offscreen target (see
 // composerTarget below); kept harmless so nothing relies on it either way.
+// The composer uses a multisampled render target (4x MSAA) so cell edges are
+// antialiased despite the default framebuffer having samples:0.
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -178,6 +180,7 @@ function flatPolyGeometry(sides) {
 }
 
 function buildWorld(freq) {
+  // Build the Goldberg polyhedron sphere and initialize simulation state.
   // hexMesh and pentMesh share one material — collect both meshes' materials
   // and dispose the set exactly once (either mesh may still be null before
   // the first build). InstancedMesh.dispose() also releases the
@@ -295,6 +298,8 @@ function buildWorld(freq) {
 }
 
 function randomize() {
+  // Seed the simulation with a fractional live/dead pattern based on densityFrac.
+  // Resets generation, accumulator, and flags a full repaint.
   pop = 0;
   for (let i = 0; i < N; i++) {
     const a = Math.random() < densityFrac ? 1 : 0;
@@ -307,6 +312,8 @@ function randomize() {
 }
 
 function clearWorld() {
+  // Reset the simulation to a fully dead state.
+  // Fills alive/age arrays, resets counters, and seeds sparkline at gen 0.
   alive.fill(0); age.fill(0);
   pop = 0;
   gen = 0; acc = 0; // drop any banked fractional step so clear stays settled
@@ -315,7 +322,9 @@ function clearWorld() {
 }
 
 function step() {
-  // the pure stepper (sim.js): advances alive/age in place, returns the count
+  // Advance the simulation by one generation using the B/S rule from sim.js.
+  // Updates alive/age in place, increments generation count, and records
+  // the population for the sparkline history (capped at HISTORY_MAX).
   pop = stepGeneration(cells, alive, age, scratch, ruleB, ruleS);
   gen++;
   instancesDirty = true;
@@ -353,6 +362,10 @@ function updateInstances() {
       // Stage 2 (ages 7–22): mid-blue → oldest-violet
       //   t2 = 0 at age 6, t2 = 1 at age 22
       const t2 = Math.min(1, Math.max(0, (a - 6) / 16));
+      // Two-stage lerp: C_NEW → C_MID → C_OLD.
+      // After first lerp: color is between C_NEW and C_MID weighted by t1.
+      // After second lerp: result is interpolated toward C_OLD weighted by t2.
+      // The combined weight formula: C_NEW*(1-t1)*(1-t2) + C_MID*t1*(1-t2) + C_OLD*t2
       _c.copy(C_NEW);
       _c.lerp(C_MID, t1);
       _c.lerp(C_OLD, t2);
@@ -519,30 +532,31 @@ function updateCamera() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function paintAt(e) {
-  // the click may land before the next frame renders a drag/zoom: never raycast a stale pose.
-  // updateCamera() only sets position + matrixWorldNeedsUpdate; setFromCamera reads
-  // camera.matrixWorld directly, so refresh it or the ray uses last frame's pose.
+  // The click may land before the next frame renders a drag/zoom: never
+  // raycast a stale pose. updateCamera() only sets position +
+  // matrixWorldNeedsUpdate; setFromCamera reads camera.matrixWorld directly,
+  // so refresh it or the ray uses last frame's pose.
   updateCamera();
   camera.updateMatrixWorld();
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  // the meshes' matrixWorld are just as stale as the camera was: auto-rotate
-  // spins `group` in the frame loop, and nothing in the raycast path refreshes
-  // matrices (verified in vendored r170) — force-propagate group→meshes once
-  // per click so both the fast path and the fallback test the rendered pose
+  // The meshes' matrixWorld are stale from auto-rotate: force-propagate
+  // group→meshes once per click so both the fast path and the fallback
+  // test the rendered pose.
   group.updateMatrixWorld(true);
-  // fast path: an exact hit on a drawn cell. The occluder is NOT in the list,
-  // so a click aimed at a seam between cells must not fall through and toggle
-  // a cell on the far side — intersectObjects returns hits sorted by distance
-  // (three r170) and we only accept hits nearer than `dist` (the camera's
-  // distance from sphere origin), i.e. the near hemisphere; the fallback below
-  // then picks the nearest front cell. All three guards matter: the material
-  // is FrontSide (the default), so back-facing triangles never intersect —
-  // hits[0] can only be back-facing when the click is on a cell exactly at
-  // the limb. There the limb cell is edge-on to the ray (face normal
-  // perpendicular to it) and its zero-area hit is not a reliable "aimed at
-  // this cell" signal, so limb clicks fall to the fallback below, which is
-  // guarded by a perpendicular-distance tolerance instead.
+  // Fast path: an exact hit on a drawn cell. The occluder is NOT in the
+  // list, so a click aimed at a seam between cells must not fall through
+  // and toggle a cell on the far side. intersectObjects returns hits
+  // sorted by distance (three r170) and we only accept hits nearer than
+  // `dist` (the camera's distance from sphere origin), i.e. the near
+  // hemisphere; the fallback below then picks the nearest front cell.
+  // All three guards matter: the material is FrontSide (the default), so
+  // back-facing triangles never intersect — hits[0] can only be back-facing
+  // when the click is on a cell exactly at the limb. There the limb cell
+  // is edge-on to the ray (face normal perpendicular to it) and its
+  // zero-area hit is not a reliable "aimed at this cell" signal, so limb
+  // clicks fall to the fallback below, which is guarded by a
+  // perpendicular-distance tolerance instead.
   // face.normal is GEOMETRY-local in r170 (computed from the flat polygon's
   // local vertices — always +Z here), so the mesh matrixWorld alone does NOT
   // lift it to world space: the per-instance matrix must compose in front of
@@ -553,52 +567,62 @@ function paintAt(e) {
   if (hit) {
     if (hit.face?.normal == null || hit.instanceId == null) hit = null;
     else {
+      // Lift the geometry-local face normal through the instance matrix to
+      // world space, composing the instance matrix under the mesh world matrix.
       hit.object.getMatrixAt(hit.instanceId, _m);
       _m.multiplyMatrices(hit.object.matrixWorld, _m);
       _nrm.copy(hit.face.normal).transformDirection(_m);
-      // `_nrm.dot(raycaster.ray.direction) >= -1e-6` rejects back-facing or
-      // limb-edge hits; only accept when the face normal has a meaningful
-      // forward component toward the ray (dot < -1e-6 means front-facing).
+      // Accept only when the face normal has a meaningful forward component
+      // toward the ray. The threshold -1e-6 rejects back-facing hits and
+      // limb-edge hits (where the normal is perpendicular to the ray,
+      // yielding dot ≈ 0).
       if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // back-facing-or-limb: let the fallback decide
     }
   }
   let cellIndex;
-  // `dist` = camera distance from sphere origin; hits with `hit.distance >= dist`
-  // are on the far hemisphere or beyond and are rejected so only near-hemisphere
-  // cells can be toggled by a click.
+  // `dist` = camera distance from sphere origin; hits with
+  // hit.distance >= dist are on the far hemisphere or beyond and are
+  // rejected so only near-hemisphere cells can be toggled by a click.
   if (hit && hit.distance < dist) {
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
-    // missed every drawn polygon (seam, occluder, or empty space): toggle the
-    // front-facing cell whose center the ray passes closest to. Cell centers
-    // are group-local while the ray is world-space (auto-rotate spins the
-    // group), so test in world space: skip far-side cells (outward normal
-    // pointing along the ray), then take the smallest perpendicular distance
-    // from a center to the ray line. Beyond ~2 cell widths the click was on
-    // empty space and should do nothing. (Comparing center directions
-    // instead would always find a "nearby" center somewhere on the sphere —
-    // including the far side — even for clicks on empty space.)
+    // Missed every drawn polygon (seam, occluder, or empty space): toggle
+    // the front-facing cell whose center the ray passes closest to.
+    // Cell centers are group-local while the ray is world-space
+    // (auto-rotate spins the group), so test in world space: skip
+    // far-side cells (outward normal pointing along the ray), then take
+    // the smallest perpendicular distance from a center to the ray line.
+    // Beyond ~2 cell widths the click was on empty space and should do
+    // nothing. (Comparing center directions instead would always find a
+    // "nearby" center somewhere on the sphere — including the far side —
+    // even for clicks on empty space.)
     // (group.matrixWorld was refreshed above, before the fast-path raycast.)
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
     let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
+      // Skip far-side cells whose outward normal has a positive dot with the
+      // ray direction (i.e. the cell center faces the camera/ray).
       if (D.dot(cells[i].n) > 0) continue;
       _P.copy(cells[i].n);
       _rel.subVectors(_P, O);
       const along = _rel.dot(D);
+      // Skip if the cell center is behind the ray origin.
       if (along <= 0) continue;
-      const d2 = _rel.lengthSq() - along * along; // perpendicular distance² (D is unit)
+      // Perpendicular distance from the ray line to the cell center (D is unit).
+      const d2 = _rel.lengthSq() - along * along;
       if (d2 < best) { best = d2; cellIndex = i; }
     }
     if (cellIndex < 0) return;
+    // Tolerance: only accept if the clicked cell is within twice its circumradius,
+    // preventing toggles on distant cells or empty space beyond ~2 cell widths.
     const tol = 2 * cells[cellIndex].r;
     if (best > tol * tol) return;
   }
   alive[cellIndex] ^= 1;
   age[cellIndex] = alive[cellIndex] ? 1 : 0;
   pop += alive[cellIndex] ? 1 : -1; // only this cell changed
-  // keep the sparkline endpoint in sync with the readout: it is the redraw
+  // Keep the sparkline endpoint in sync with the readout: it is the redraw
   // that is stale, not the data — rewriting history's last sample makes the
   // line end at the new pop instead of disagreeing until the next step
   if (history.length) history[history.length - 1] = pop;
@@ -673,7 +697,8 @@ function onResize() {
   // Recompute TAN_HALF_FOV whenever the viewport changes, so cellPx thresholds
   // in pointer events adapt correctly even if fov is ever changed dynamically.
   TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  viewDirty = true; // even while paused, the resized frame must be redrawn once (camera moves set it too — see the orbit/wheel handlers)
+  viewDirty = true; // even while paused, the resized frame must be redrawn once
+  // (camera moves set it too — see the orbit/wheel handlers)
 }
 window.addEventListener('resize', onResize);
 
