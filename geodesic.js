@@ -119,7 +119,15 @@ export function buildGoldbergCells(freq) {
   const cells = [];
   for (let v = 0; v < n; v++) {
     const nv = verts[v];
-    const up = Math.abs(nv[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    // Choose up vector: pick the axis where the normal has smallest magnitude,
+  // guaranteeing the up vector is nearly perpendicular to the normal and avoiding
+  // singularities when the normal aligns with a coordinate axis.
+  // This is more robust than a fixed 0.9 threshold.
+  const up_x = Math.abs(nv[0]), up_y = Math.abs(nv[1]), up_z = Math.abs(nv[2]);
+  let up;
+  if (up_x < up_y && up_x < up_z) up = [1, 0, 0];
+  else if (up_y < up_z) up = [0, 1, 0];
+  else up = [0, 0, 1];
     let u = sub(up, [nv[0] * dot(up, nv), nv[1] * dot(up, nv), nv[2] * dot(up, nv)]);
     u = norm(u);
     const w = cross(nv, u);

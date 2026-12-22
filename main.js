@@ -363,9 +363,9 @@ function updateInstances() {
       //   t2 = 0 at age 6, t2 = 1 at age 22
       const t2 = Math.min(1, Math.max(0, (a - 6) / 16));
       // Two-stage lerp: C_NEW → C_MID → C_OLD.
-      // After first lerp: color is between C_NEW and C_MID weighted by t1.
-      // After second lerp: result is interpolated toward C_OLD weighted by t2.
-      // The combined weight formula: C_NEW*(1-t1)*(1-t2) + C_MID*t1*(1-t2) + C_OLD*t2
+      //   After first lerp: color = C_NEW * (1 - t1) + C_MID * t1
+      //   After second lerp: result = [C_NEW * (1 - t1) + C_MID * t1] * (1 - t2) + C_OLD * t2
+      //   = C_NEW * (1 - t1) * (1 - t2) + C_MID * t1 * (1 - t2) + C_OLD * t2
       _c.copy(C_NEW);
       _c.lerp(C_MID, t1);
       _c.lerp(C_OLD, t2);

@@ -92,6 +92,9 @@ export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
     // `(ruleS >> cnt) & 1` : survival if alive (cnt in rule's S set),
     // `(ruleB >> cnt) & 1` : birth if dead (cnt in rule's B set).
     // The stepper reads masks: alive cells test survival, dead cells test birth.
+    // scratch[i] = 1 if the cell survives/births, 0 if it dies.
+    // Age increments for surviving cells (clamped at MAX_AGE to prevent Uint16 wrap);
+    // dead cells reset to age 0.
     scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
     age[i] = scratch[i] ? Math.min(age[i] + 1, MAX_AGE) : 0;
