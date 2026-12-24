@@ -25,7 +25,7 @@
 //     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
 //     import closure, shared-material disposal, paintAt front-facing guards
 //     (geometry-local face.normal lifted through the per-instance matrix),
-//     paintAt group-matrix refresh, paintAt pose refresh, capture-loss
+//     paintAt group-matrix refresh + world-space fallback, paintAt pose refresh, capture-loss
 //     clearance, context-loss recovery,
 //     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
 //     no dead manifest, dvh panel sizing,
@@ -835,6 +835,18 @@ test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)
     'paintAt force-refreshes group→mesh matrices before the fast-path raycast');
   assert.ok(main.indexOf('group.updateMatrixWorld(true);') < main.indexOf('raycaster.intersectObjects'),
     'group refresh precedes the fast-path raycast (the fallback refresh alone is too late)');
+});
+
+test('paintAt fallback transforms local cell centers into world space', async () => {
+  // cells[i].n is in the group's local space (auto-rotate spins group.rotation.y),
+  // while the ray is world-space. Comparing the ray directly against the local
+  // normal/center picks far-side cells once the sphere has rotated, so the
+  // fallback must apply group.matrixWorld (refreshed before the fast path).
+  const main = await readText('./main.js');
+  assert.ok(main.includes('_P.copy(cells[i].n).transformDirection(group.matrixWorld)'),
+    'fallback rotates each local cell center/normal by group.matrixWorld');
+  assert.ok(!main.includes('if (D.dot(cells[i].n) > 0) continue;'),
+    'fallback must not test a world ray against a group-local normal');
 });
 
 test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {

@@ -19,24 +19,11 @@ export function parseRule(s) {
   return { B: new Set([...m[1]].map(Number)), S: new Set([...m[2]].map(Number)) };
 }
 
-/**
- * Advance one generation in place.
- * `alive`, `age`, and `scratch` are Uint8Array/Uint16Array views of length N;
- * `cells` supplies `neighbors` per index. Ages clamp at MAX_AGE (so the
- * Uint16 never wraps newborn-bright) and reset to 0 on death — visually they
- * saturate at age 22 (main.js lerps newborn→mid by age 6, then mid→oldest
- * color by age 22), long before the MAX_AGE clamp matters; a click-seeded
- * live cell starts at age 1 (see main.js), newborns enter at age 1.
- * @param {number} ruleB bitmask of birth counts (bit c set = born with c neighbors)
- * @param {number} ruleS bitmask of survival counts
- * @returns {number} the new live-cell population
- *
- * Counts are passed as bitmasks (see ruleMasks below) rather than the Sets
- * themselves: this loop runs per cell per generation, and `(mask >> cnt) & 1`
- * avoids a Set lookup per cell. main.js caches the masks in `ruleB`/`ruleS`
- * and rebuilds them when the preset changes.
- */
+// Uint16 age ceiling: prevents wrap-around to 0 (newborn-bright) for cells
+// that survive indefinitely. Visually the color saturates at age 22 long
+// before this clamp matters.
 const MAX_AGE = 0xffff;
+
 /**
  * Convert a parsed rule's count Sets into bitmasks for the hot loop.
  * `(mask >> cnt) & 1` tests whether neighbor count `cnt` is in the set.
@@ -44,7 +31,7 @@ const MAX_AGE = 0xffff;
  * per cell, and the bit test is O(1) with a lower constant factor than a Set's
  * average-case hash lookup.
  *
- * @param {{{B: Set<number>, S: Set<number>}}} rule - Parsed rule object from `parseRule`
+ * @param {{B: Set<number>, S: Set<number>}} rule - Parsed rule object from `parseRule`
  * @returns {{ B: number, S: number }} Object with two bitmasks:
  *   - `B`: birth bitmask; bit `c` is 1 if count `c` causes birth
  *   - `S`: survival bitmask; bit `c` is 1 if count `c` allows survival

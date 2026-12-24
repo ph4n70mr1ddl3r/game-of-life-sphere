@@ -23,10 +23,11 @@ const FIT_MARGIN = 0.96;
 
 /**
  * @param {number} freq subdivision frequency (>=1). Cell count = 10*freq^2 + 2.
- * @returns cells: [{ center:[x,y,z], poly:[[x,y,z]...] (ordered ring of corners),
- *                    r (mean center-to-corner distance), neighbors:[indices], pent:boolean,
- *                    frame:{u,w} (tangent basis), radius (fitted drawn radius) }]
- * `neighbors` are the cells sharing an edge (6 for hexagons, 5 for pentagons).
+ * @returns {Array<object>} One record per cell:
+ *   `center` [x,y,z] (outward unit normal), `poly` [[x,y,z]...] (ordered ring of corners),
+ *   `r` (mean center-to-corner distance), `neighbors` [indices] of cells sharing an edge
+ *   (6 for hexagons, 5 for pentagons), `pent` boolean, `frame` {u,w} (tangent basis),
+ *   and `radius` (fitted drawn radius).
  * `frame.u` points at ring corner 0 and `frame.w = center × u`; `radius` is the
  * largest regular ring-aligned polygon that fits inside the cell: the inscribed
  * fit scaled by FIT_MARGIN, and never more than FIT_R_FRAC×r (see the fit computation below).
@@ -119,15 +120,15 @@ export function buildGoldbergCells(freq) {
   const cells = [];
   for (let v = 0; v < n; v++) {
     const nv = verts[v];
-    // Choose up vector: pick the axis where the normal has smallest magnitude,
-  // guaranteeing the up vector is nearly perpendicular to the normal and avoiding
-  // singularities when the normal aligns with a coordinate axis.
-  // This is more robust than a fixed 0.9 threshold.
-  const up_x = Math.abs(nv[0]), up_y = Math.abs(nv[1]), up_z = Math.abs(nv[2]);
-  let up;
-  if (up_x < up_y && up_x < up_z) up = [1, 0, 0];
-  else if (up_y < up_z) up = [0, 1, 0];
-  else up = [0, 0, 1];
+    // Pick the coordinate axis least aligned with the normal: the smallest
+    // |component| guarantees |dot(up, nv)| <= 1/sqrt(3), so the projection
+    // onto the tangent plane is never near zero (no axis-aligned singularity).
+    // This is more robust than a fixed 0.9 threshold.
+    const up_x = Math.abs(nv[0]), up_y = Math.abs(nv[1]), up_z = Math.abs(nv[2]);
+    let up;
+    if (up_x < up_y && up_x < up_z) up = [1, 0, 0];
+    else if (up_y < up_z) up = [0, 1, 0];
+    else up = [0, 0, 1];
     let u = sub(up, [nv[0] * dot(up, nv), nv[1] * dot(up, nv), nv[2] * dot(up, nv)]);
     u = norm(u);
     const w = cross(nv, u);

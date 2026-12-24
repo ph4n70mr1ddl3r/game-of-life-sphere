@@ -230,11 +230,11 @@ function buildWorld(freq) {
   // placement never changes after this: write each instance matrix exactly
   // once (StaticDrawUsage, the default) and only rewrite colors as the
   // sim evolves (DynamicDrawUsage, set below)
-  // setColorAt once per instance so instanceColor buffer exists (and can be
+  // setColorAt once per instance so the instanceColor buffer exists (and can be
   // marked dynamic + flagged for upload) before updateInstances() runs below;
-  // updateInstances() immediately overwrites these with the real per-cell colors.
-  // A white placeholder ensures the GPU buffer is allocated even if freq=1
-  // (pentagons-only) would otherwise have zero hex instances.
+  // updateInstances() immediately overwrites these placeholders with the real
+  // per-cell colors. The loop is a no-op for a zero-count mesh — at freq=1
+  // every cell is a pentagon, so hexMesh.instanceColor stays null.
   const white = new THREE.Color(0xffffff);
   hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
   pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
@@ -589,22 +589,24 @@ function paintAt(e) {
     // Missed every drawn polygon (seam, occluder, or empty space): toggle
     // the front-facing cell whose center the ray passes closest to.
     // Cell centers are group-local while the ray is world-space
-    // (auto-rotate spins the group), so test in world space: skip
-    // far-side cells (outward normal pointing along the ray), then take
+    // (auto-rotate spins the group), so rotate each center by group.matrixWorld
+    // (refreshed above, before the fast-path raycast) before testing it:
+    // skip far-side cells (outward normal pointing along the ray), then take
     // the smallest perpendicular distance from a center to the ray line.
     // Beyond ~2 cell widths the click was on empty space and should do
     // nothing. (Comparing center directions instead would always find a
     // "nearby" center somewhere on the sphere — including the far side —
     // even for clicks on empty space.)
-    // (group.matrixWorld was refreshed above, before the fast-path raycast.)
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
     let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
+      // The sphere is centered at the origin and the group only rotates about
+      // it, so the rotated unit center is also the world-space outward normal.
+      _P.copy(cells[i].n).transformDirection(group.matrixWorld);
       // Skip far-side cells whose outward normal has a positive dot with the
-      // ray direction (i.e. the cell center faces the camera/ray).
-      if (D.dot(cells[i].n) > 0) continue;
-      _P.copy(cells[i].n);
+      // ray direction (i.e. the cell center faces away from the camera).
+      if (D.dot(_P) > 0) continue;
       _rel.subVectors(_P, O);
       const along = _rel.dot(D);
       // Skip if the cell center is behind the ray origin.
@@ -744,8 +746,8 @@ function frame(now) {
   // on screen — skip the redraw so a paused app doesn't burn GPU/battery
   // re-rendering a static frame. A pointer merely held still is no reason to
   // render: its moves already set viewDirty (orbit) or repaint via pinch
-  // (which also sets viewDirty), and a tap's paintAt sets neither — it relies
-  // on the next frame's instancesDirty/render, which this skip respects.
+  // (which also sets viewDirty), while a tap's paintAt leaves viewDirty alone
+  // and flags instancesDirty/sparkDirty instead — which this skip respects.
   const spinning = spinEl.checked && pointers.size === 0;
   // idle-skip: skip redraw when paused/clean so a static frame isn't re-rendered
   // (burns GPU/battery). The final clause ensures we don't skip if the HUD

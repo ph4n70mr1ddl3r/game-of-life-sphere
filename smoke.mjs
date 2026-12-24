@@ -11,10 +11,9 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.md': 'text/markdown', '.svg': 'image/svg+xml' };
@@ -93,7 +92,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let browser;
 try {
   try {
-    browser = await pw.chromium.launch({ executablePath: exe, args: ['--use-gl=swiftshader', '--no-sandbox'] });
+    // Modern Chromium requires --enable-unsafe-swiftshader for headless WebGL.
+    browser = await pw.chromium.launch({ executablePath: exe,
+      args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
   } catch {
     browser = await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
   }
