@@ -329,8 +329,8 @@ function step() {
   gen++;
   instancesDirty = true;
   history.push(pop);
-  // history is capped at HISTORY_MAX samples here (one append per step, so a
-  // single shift is enough) and is the sparkline window
+  // history is capped at HISTORY_MAX samples here (one append per step,
+  // single shift is sufficient). Sparkline window = last HISTORY_MAX gens.
   if (history.length > HISTORY_MAX) history.shift();
   sparkDirty = true; // redrawn once per frame, not once per step
 }
