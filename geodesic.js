@@ -13,20 +13,15 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-// Drawn-cell fit caps (see the fit computation in buildGoldbergCells): the flat
-// cell is never wider than FIT_R_FRAC× the mean circumradius, nor wider than
-// FIT_MARGIN× the true inscribed regular-polygon radius. test.mjs pins both
-// caps — the literals here and the fitted radius by dense sampling — so
-// changing either is a deliberate, test-breaking act.
-// Fit caps for the drawn regular polygon inside each spherical cell.
-// FIT_R_FRAC: the drawn radius is never more than this fraction of the mean
-// circumradius c.r (prevents cells from appearing wider than they are on the
-// sphere). FIT_MARGIN: the drawn radius is also capped by this fraction of the
-// largest regular polygon that actually fits inside the true cell (computed
-// via gnomonic projection and dense sampling). Both values are deliberately
-// pinned: changing either silently shrinks or grows every drawn cell, and the
-// dense-sampling topology checks in test.mjs already pin their effect on
-// radius, so these literals guarantee a change fails loudly here too.
+// Drawn-cell fit caps for the regular polygon rendered inside each spherical
+// cell (see the fit computation in buildGoldbergCells). FIT_R_FRAC: the drawn
+// radius is never more than this fraction of the mean circumradius c.r, so a
+// cell cannot appear wider on screen than it is on the sphere. FIT_MARGIN:
+// the drawn radius is also capped by this fraction of the largest regular
+// polygon that actually fits inside the true cell (computed via gnomonic
+// projection). Both caps are deliberately pinned: changing either silently
+// shrinks or grows every drawn cell, and test.mjs pins the literals here plus
+// the fitted radius by dense sampling — so a change fails loudly, not silently.
 const FIT_R_FRAC = 0.92;
 const FIT_MARGIN = 0.96;
 
@@ -37,9 +32,6 @@ const FIT_MARGIN = 0.96;
  *   `r` (mean center-to-corner distance), `neighbors` [indices] of cells sharing an edge
  *   (6 for hexagons, 5 for pentagons), `pent` boolean, `frame` {u,w} (tangent basis),
  *   and `radius` (fitted drawn radius).
- * `frame.u` points at ring corner 0 and `frame.w = center × u`; `radius` is the
- * largest regular ring-aligned polygon that fits inside the cell: the inscribed
- * fit scaled by FIT_MARGIN, and never more than FIT_R_FRAC×r (see the fit computation below).
  */
 export function buildGoldbergCells(freq) {
   // non-integer freq would silently corrupt the subdivision loops, so reject it

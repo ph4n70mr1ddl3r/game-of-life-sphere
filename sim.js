@@ -13,10 +13,6 @@
  *   - `B`: neighbor counts that cause a dead cell to be born
  *   - `S`: neighbor counts that cause an alive cell to survive
  * @throws {Error} If the rule string doesn't match the expected pattern
- *
- * The regular expression `/^B([0-8]*)\/S([0-8]*)$/` validates the format.
- * Duplicate digits are collapsed into a single count because they are stored
- * in a Set.
  */
 export function parseRule(s) {
   const m = /^B([0-8]*)\/S([0-8]*)$/.exec(s);
@@ -72,21 +68,14 @@ export function ruleMasks(rule) {
  * @returns {number} The new live-cell population count.
  */
 export function stepGeneration(cells, alive, age, scratch, ruleB, ruleS) {
-  // `scratch` is a per-cell work buffer: each cell's birth/survival result
-  // is written here, then all at once copied to the `alive` array via `alive.set()`.
-  // Using a shared scratch array avoids allocating per-cell Uint8Array each generation.
   const N = alive.length;
   let pop = 0;
   for (let i = 0; i < N; i++) {
     const nb = cells[i].neighbors;
     let cnt = 0;
     for (let k = 0; k < nb.length; k++) cnt += alive[nb[k]];
-    // `(ruleS >> cnt) & 1` : survival if alive (cnt in rule's S set),
-    // `(ruleB >> cnt) & 1` : birth if dead (cnt in rule's B set).
-    // The stepper reads masks: alive cells test survival, dead cells test birth.
-    // scratch[i] = 1 if the cell survives/births, 0 if it dies.
-    // Age increments for surviving cells (clamped at MAX_AGE to prevent Uint16 wrap);
-    // dead cells reset to age 0.
+    // alive cells test survival (bit cnt of ruleS), dead cells test birth
+    // (bit cnt of ruleB); scratch[i] is 1 if the cell is live next generation
     scratch[i] = alive[i] ? ((ruleS >> cnt) & 1) : ((ruleB >> cnt) & 1);
     pop += scratch[i];
     age[i] = scratch[i] ? Math.min(age[i] + 1, MAX_AGE) : 0;

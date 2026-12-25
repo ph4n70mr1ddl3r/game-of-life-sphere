@@ -314,8 +314,6 @@ function buildWorld(freq) {
  * Resets generation, accumulator, and flags a full repaint.
  */
 function randomize() {
-  // Seed the simulation with a fractional live/dead pattern based on densityFrac.
-  // Resets generation, accumulator, and flags a full repaint.
   pop = 0;
   for (let i = 0; i < N; i++) {
     const a = Math.random() < densityFrac ? 1 : 0;
@@ -332,8 +330,6 @@ function randomize() {
  * Fills alive/age arrays, resets counters, and seeds sparkline at gen 0.
  */
 function clearWorld() {
-  // Reset the simulation to a fully dead state.
-  // Fills alive/age arrays, resets counters, and seeds sparkline at gen 0.
   alive.fill(0); age.fill(0);
   pop = 0;
   gen = 0; acc = 0; // drop any banked fractional step so clear stays settled
@@ -347,9 +343,6 @@ function clearWorld() {
  * the population for the sparkline history (capped at HISTORY_MAX).
  */
 function step() {
-  // Advance the simulation by one generation using the B/S rule from sim.js.
-  // Updates alive/age in place, increments generation count, and records
-  // the population for the sparkline history (capped at HISTORY_MAX).
   pop = stepGeneration(cells, alive, age, scratch, ruleB, ruleS);
   gen++;
   instancesDirty = true;
@@ -380,13 +373,6 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
  * lerp toward violet; dead cells stay dark.
  */
 function updateInstances() {
-  // Visual gradient: dead (dark) → bright aqua newborn → light blue middle → violet elder.
-  // Age 1 = newborn bright (C_NEW).
-  // Stage 1 (ages 2–6): linearly interpolate from C_NEW toward C_MID (fully at C_MID by age 6).
-  // Stage 2 (ages 7–22): additionally interpolate from C_MID toward C_OLD (fully at C_OLD by age 22).
-  // Age is clamped at MAX_AGE (65535) to prevent Uint16 wrap-around; visually,
-  // cells saturate at age 22 long before the Uint16 limit matters.
-  // The two-stage lerp ensures smooth progression: newborn→mid-blue→oldest-violet.
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
