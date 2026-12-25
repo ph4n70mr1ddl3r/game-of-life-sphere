@@ -18,6 +18,15 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 // FIT_MARGIN× the true inscribed regular-polygon radius. test.mjs pins both
 // caps — the literals here and the fitted radius by dense sampling — so
 // changing either is a deliberate, test-breaking act.
+// Fit caps for the drawn regular polygon inside each spherical cell.
+// FIT_R_FRAC: the drawn radius is never more than this fraction of the mean
+// circumradius c.r (prevents cells from appearing wider than they are on the
+// sphere). FIT_MARGIN: the drawn radius is also capped by this fraction of the
+// largest regular polygon that actually fits inside the true cell (computed
+// via gnomonic projection and dense sampling). Both values are deliberately
+// pinned: changing either silently shrinks or grows every drawn cell, and the
+// dense-sampling topology checks in test.mjs already pin their effect on
+// radius, so these literals guarantee a change fails loudly here too.
 const FIT_R_FRAC = 0.92;
 const FIT_MARGIN = 0.96;
 

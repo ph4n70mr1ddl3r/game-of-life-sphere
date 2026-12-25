@@ -338,7 +338,12 @@ function step() {
 // ---------------- per-instance visuals ----------------
 // cells are flat polygons lying directly on the sphere (placement written
 // once in buildWorld); liveness is conveyed by brightness alone
-// (dark dead → bright aqua newborn → violet elder)
+//
+// Age-to-color mapping (updateInstances):
+//   age 1 → C_NEW (bright aqua newborn)
+//   ages 2–6 → linear blend from C_NEW toward C_MID (fully C_MID at age 6)
+//   ages 7–22 → additionally blend from C_MID toward C_OLD (fully C_OLD at age 22)
+//   dead, or age > 22 → C_DEAD.
 const C_DEAD = new THREE.Color(0x18202e);
 const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
