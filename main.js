@@ -10,13 +10,12 @@ const $ = (id) => document.getElementById(id);
 const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin'), ctxEl = $('ctxnotice');
 
 // ---------------- renderer / scene / camera ----------------
-// antialias:true only AA's the default framebuffer — a no-op here because the
-// scene renders through the composer into an offscreen target (see
-// composerTarget below); kept harmless so nothing relies on it either way.
-// The composer uses a multisampled render target (4x MSAA) so cell edges are
-// antialiased despite the default framebuffer having samples:0.
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// antialias is off: the scene renders through the composer into an offscreen
+// target (see composerTarget below), whose 4x MSAA antialiases the cell edges.
+// MSAA on the default framebuffer would only allocate an unused multisampled
+// backbuffer, since the final pass draws a fullscreen quad with no geometry edges.
+const renderer = new THREE.WebGLRenderer();
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
@@ -156,9 +155,10 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
 let TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-const MAX_STEPS_PER_FRAME = 8; // cap on steps per frame to prevent spiral after
-  // a background tab. The cap + fractional-remainder keep together ensure
-  // steady catch-up when the tab becomes visible again.
+const MAX_STEPS_PER_FRAME = 8; // upper bound on generations simulated per frame;
+  // with dt clamped to 0.05 s and stepsPerSec <= 60, a frame can need at most
+  // 3 steps — so this cap only guards against a future slower/faster combination
+  // and a hidden tab cannot bank a catch-up burst.
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
@@ -477,9 +477,14 @@ el.addEventListener('pointermove', (e) => {
     // any single cell; TAN_HALF_FOV/dist are camera constants, hoisted above.
     const cellPx = (N ? 2 * avgR : 0.3) * innerHeight / (2 * TAN_HALF_FOV * dist);
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
-    theta -= dx * 0.005;
-    phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
-    viewDirty = true; // orbit moved the camera: the idle-skip must not swallow it
+    // Only orbit once the tap-vs-drag threshold is crossed: rotating on
+    // sub-threshold jitter would move the sphere under a tap (painting a cell
+    // away from the down point) and force a repaint while paused.
+    if (dragged) {
+      theta -= dx * 0.005;
+      phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
+      viewDirty = true; // orbit moved the camera: the idle-skip must not swallow it
+    }
   } else if (pointers.size === 2) {
     const d = pinchDist();
     if (d > 0 && pinchD > 0) { dist = clampDist(dist * pinchD / d); viewDirty = true; }
@@ -688,9 +693,14 @@ window.addEventListener('keydown', (e) => {
 });
 
 function onResize() {
-  const dpr = Math.min(devicePixelRatio, 2); // e.g. window moved to another monitor
-  renderer.setPixelRatio(dpr);
-  composer.setPixelRatio(dpr);
+  const dpr = Math.min(devicePixelRatio || 1, 2); // e.g. window moved to another monitor
+  // EffectComposer.setPixelRatio() calls setSize() internally, so only sync it
+  // when the ratio changes — otherwise every window resize reallocates both
+  // composer targets (and the bloom mip chain) twice.
+  if (dpr !== renderer.getPixelRatio()) {
+    renderer.setPixelRatio(dpr);
+    composer.setPixelRatio(dpr);
+  }
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -745,9 +755,10 @@ function frame(now) {
   // drag/pinch/wheel set viewDirty) and the render from last frame is still
   // on screen — skip the redraw so a paused app doesn't burn GPU/battery
   // re-rendering a static frame. A pointer merely held still is no reason to
-  // render: its moves already set viewDirty (orbit) or repaint via pinch
-  // (which also sets viewDirty), while a tap's paintAt leaves viewDirty alone
-  // and flags instancesDirty/sparkDirty instead — which this skip respects.
+  // render: sub-threshold moves neither orbit nor set viewDirty, real orbit
+  // moves set viewDirty (as do pinch and wheel), while a tap's paintAt leaves
+  // viewDirty alone and flags instancesDirty/sparkDirty instead — which this
+  // skip respects.
   const spinning = spinEl.checked && pointers.size === 0;
   // idle-skip: skip redraw when paused/clean so a static frame isn't re-rendered
   // (burns GPU/battery). The final clause ensures we don't skip if the HUD
@@ -762,10 +773,9 @@ function frame(now) {
     acc += dt * stepsPerSec;
     let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
     while (steps-- > 0) step();
-    // Keep only the fractional sub-step remainder. The cap + fractional-remainder
-    // together guarantee steady catch-up after background tabs: the cap prevents
-    // unbounded step accumulation, and preserving the fraction ensures we resume
-    // exactly where we left off when the tab returns.
+    // Keep only the fractional sub-step remainder; whole steps beyond the cap
+    // (should it ever bind) are discarded rather than banked, so a slow frame
+    // cannot start a catch-up spiral.
     acc = Math.max(0, acc - Math.floor(acc));
   }
 

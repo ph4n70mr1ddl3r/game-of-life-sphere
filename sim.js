@@ -7,7 +7,8 @@
  * Both counts may be empty (e.g. "B2/S" for Seeds: nothing ever survives).
  * Invalid formats throw; duplicated digits collapse into a single count.
  * @param {string} s Rule string, expected format `B<counts>/S<counts>`
- *   where each count is 0–8 (higher values are silently ignored by the regex).
+ *   where each count is 0–8 (any other character, including a count above 8,
+ *   fails to match and throws).
  * @returns {{ B: Set<number>, S: Set<number> }} Object with two Sets:
  *   - `B`: neighbor counts that cause a dead cell to be born
  *   - `S`: neighbor counts that cause an alive cell to survive

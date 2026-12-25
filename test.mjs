@@ -30,12 +30,12 @@
 //     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
 //     no dead manifest, dvh panel sizing,
 //     idle-skip + step-banking + visibility guard, sparkline width guard,
-//     wheel deltaMode normalization, composer MSAA target + startup resize
-//     sizing, hint overlay
-//     click-through, context-loss notice pill, auxiliary-button pointer
-//     guard, paintAt sparkline endpoint sync, sparkline aria-describedby,
-//     boot dismissal gated on live context, boot error handler scoping,
-//     smoke-server traversal guard)
+//     sub-threshold pointer jitter gating, wheel deltaMode normalization,
+//     composer MSAA target + startup resize sizing + guarded DPR sync,
+//     hint overlay click-through, context-loss notice pill, auxiliary-button
+//     pointer guard, paintAt sparkline endpoint sync, sparkline
+//     aria-describedby, boot dismissal gated on live context, boot error
+//     handler scoping, smoke-server traversal guard)
 //   · vendored three.js revision matches the version the docs claim, and
 //     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
@@ -748,13 +748,13 @@ test('vendored files are byte-identical to three@0.170.0 (hash pin)', async () =
   }
 });
 
-test('composer render target carries the MSAA samples (antialias:true alone is a no-op)', async () => {
+test('composer render target carries the MSAA samples (renderer antialias is a no-op)', async () => {
   // The scene renders through EffectComposer into an offscreen target whose
-  // default samples is 0 — so the renderer's antialias:true (default
-  // framebuffer only) never AA's the cells. Pin the explicit multisampled
-  // target, and that it is built at CSS size: EffectComposer adopts a custom
-  // target's size as its CSS size and scales by pixel ratio in setSize(), so
-  // pre-scaling here would double-scale on HiDPI at the first resize.
+  // default samples is 0 — so renderer antialias (default framebuffer only)
+  // never AA's the cells; MSAA belongs on the composer target. Pin the explicit
+  // multisampled target, and that it is built at CSS size: EffectComposer adopts
+  // a custom target's size as its CSS size and scales by pixel ratio in
+  // setSize(), so pre-scaling here would double-scale on HiDPI at the first resize.
   const main = await readText('./main.js');
   assert.ok(main.includes('{ type: THREE.HalfFloatType, samples: 4 }'),
     'composer target is HalfFloat + 4x MSAA');
@@ -769,6 +769,19 @@ test('composer render target carries the MSAA samples (antialias:true alone is a
   // buildWorld/first frame so a refactor can't silently drop it.
   assert.ok(main.includes('\nonResize(); // startup sizing'),
     'startup invokes onResize() so the composer target is pixel-ratio scaled before the first frame');
+  // composer.setPixelRatio() calls setSize() internally, so calling it on every
+  // window resize allocates both targets (and the bloom mip chain) twice.
+  assert.ok(main.includes('if (dpr !== renderer.getPixelRatio()) {'),
+    'composer pixel ratio synced only when it changes (no double reallocation per resize)');
+});
+
+test('devicePixelRatio fallback is consistent across renderer, composer target, and sparkline', async () => {
+  // A bare devicePixelRatio is undefined in non-browser/edge environments and
+  // would turn setPixelRatio into NaN; all three caps must use the same guard.
+  const main = await readText('./main.js');
+  assert.ok(!/Math\.min\(devicePixelRatio, 2\)/.test(main), 'no unguarded devicePixelRatio cap');
+  assert.equal((main.match(/Math\.min\(devicePixelRatio \|\| 1, 2\)/g) || []).length, 3,
+    'renderer startup, onResize, and sizeSpark all cap DPR identically');
 });
 
 test('WebGL context loss surfaces and recovers (lost message, restored repaint)', async () => {
@@ -875,6 +888,23 @@ test('sparkline lineWidth guards the collapsed-panel Infinity case', async () =>
   const main = await readText('./main.js');
   assert.ok(main.includes('sctx.lineWidth = cw > 0 ? 1.5 * (spark.width / cw) : 1.5;'),
     'lineWidth falls back to 1.5 when the canvas has no CSS width');
+});
+
+test('sub-threshold pointer jitter neither orbits nor forces a repaint', async () => {
+  // Rotating on every single-pointer move — even below the tap-vs-drag
+  // threshold — moves the sphere under a tap (painting a cell away from the
+  // down point) and sets viewDirty (defeating the paused idle-skip). Orbiting
+  // must start only once the threshold is crossed.
+  const main = await readText('./main.js');
+  const move = main.slice(main.indexOf("el.addEventListener('pointermove'"), main.indexOf('const endPointer'));
+  const single = move.slice(move.indexOf('if (pointers.size === 1)'), move.indexOf('} else if (pointers.size === 2)'));
+  const gate = single.indexOf('if (dragged) {');
+  assert.ok(gate !== -1, 'drag gate present in the single-pointer branch');
+  assert.ok(single.indexOf('Math.hypot(e.clientX - downX') < gate,
+    'tap-vs-drag threshold is checked before the orbit gate');
+  assert.ok(!single.slice(0, gate).includes('theta -='), 'no orbit rotation before the threshold');
+  assert.ok(single.slice(gate).includes('theta -= dx * 0.005;'), 'orbit rotation gated on dragged');
+  assert.ok(single.slice(gate).includes('viewDirty = true;'), 'viewDirty gated on dragged');
 });
 
 test('wheel zoom normalizes deltaMode and shares pinch bounds', async () => {
