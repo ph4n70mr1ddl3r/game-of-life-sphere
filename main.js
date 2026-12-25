@@ -168,6 +168,11 @@ const _s = new THREE.Vector3(), _c = new THREE.Color();
 const _P = new THREE.Vector3(), _rel = new THREE.Vector3(), _nrm = new THREE.Vector3();
 
 // flat regular polygon (hexagon/pentagon), lying in the local XY plane
+/**
+ * Build the flat, ring-aligned polygon geometry used for instanced cell drawing.
+ * @param {number} sides - 5 for pentagons, 6 for hexagons.
+ * @returns {THREE.ShapeGeometry} A regular polygon centered at the origin in the XY plane.
+ */
 function flatPolyGeometry(sides) {
   const sh = new THREE.Shape();
   for (let k = 0; k < sides; k++) {
@@ -179,6 +184,13 @@ function flatPolyGeometry(sides) {
   return new THREE.ShapeGeometry(sh);
 }
 
+/**
+ * Rebuild the world at the given subdivision frequency (4–20 from the panel).
+ * Disposes the previous sphere, meshes, seam lines, occluder, and their
+ * shared cell material, rebuilds the Goldberg polyhedron cells, re-creates
+ * the instanced meshes, the occluder, and the seam shell, then reseeds.
+ * @param {number} freq - Subdivision frequency (integer >= 1).
+ */
 function buildWorld(freq) {
   // Build the Goldberg polyhedron sphere and initialize simulation state.
   // hexMesh and pentMesh share one material — collect both meshes' materials
@@ -297,6 +309,10 @@ function buildWorld(freq) {
   instancesDirty = false;
 }
 
+/**
+ * Seed the simulation with a fractional live/dead pattern based on densityFrac.
+ * Resets generation, accumulator, and flags a full repaint.
+ */
 function randomize() {
   // Seed the simulation with a fractional live/dead pattern based on densityFrac.
   // Resets generation, accumulator, and flags a full repaint.
@@ -311,6 +327,10 @@ function randomize() {
   history = [pop]; // seed the sparkline so gen 0 already shows its population
 }
 
+/**
+ * Reset the simulation to a fully dead state.
+ * Fills alive/age arrays, resets counters, and seeds sparkline at gen 0.
+ */
 function clearWorld() {
   // Reset the simulation to a fully dead state.
   // Fills alive/age arrays, resets counters, and seeds sparkline at gen 0.
@@ -321,6 +341,11 @@ function clearWorld() {
   instancesDirty = true; sparkDirty = true;
 }
 
+/**
+ * Advance the simulation by one generation using the B/S rule from sim.js.
+ * Updates alive/age in place, increments generation count, and records
+ * the population for the sparkline history (capped at HISTORY_MAX).
+ */
 function step() {
   // Advance the simulation by one generation using the B/S rule from sim.js.
   // Updates alive/age in place, increments generation count, and records
@@ -349,6 +374,11 @@ const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
 const C_OLD  = new THREE.Color(0x6a3ee8);
 
+/**
+ * Write per-instance colors from alive/age state.
+ * Age 1 = newborn bright aqua; ages 2–6 lerp toward mid-blue; ages 7–22
+ * lerp toward violet; dead cells stay dark.
+ */
 function updateInstances() {
   // Visual gradient: dead (dark) → bright aqua newborn → light blue middle → violet elder.
   // Age 1 = newborn bright (C_NEW).
@@ -394,6 +424,11 @@ function sizeSpark() {
   const h = Math.max(1, Math.round(spark.clientHeight * dpr));
   if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; sparkDirty = true; } // next frame redraws at the new size
 }
+/**
+ * Draw the sparkline (population over the last 140 generations) on the canvas.
+ * A single history sample is drawn as a flat line; max guards against a
+ * flat/empty line when there is at least one live cell.
+ */
 function drawSpark() {
   sparkDirty = false; // drawSpark owns the flag: callers need not clear it
   const w = spark.width, h = spark.height;
@@ -532,6 +567,9 @@ el.addEventListener('wheel', (e) => {
   viewDirty = true; // zoom moved the camera: the idle-skip must not swallow it
 }, { passive: false });
 
+/**
+ * Apply the spherical orbit angles (theta, phi) and distance to the camera.
+ */
 function updateCamera() {
   const sp = Math.sin(phi);
   camera.position.set(dist * sp * Math.sin(theta), dist * Math.cos(phi), dist * sp * Math.cos(theta));
@@ -541,6 +579,12 @@ function updateCamera() {
 // ---------------- click-to-paint cells ----------------
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
+/**
+ * Handle a click/tap on the 3D view: toggle the nearest live cell.
+ * Fast path raycasts drawn cells (front-facing, near hemisphere only);
+ * fallback picks the closest front-facing cell center by perpendicular
+ * distance from the ray line, within a 2×circumradius tolerance.
+ */
 function paintAt(e) {
   // The click may land before the next frame renders a drag/zoom: never
   // raycast a stale pose. updateCamera() only sets position +
@@ -697,6 +741,10 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'c' || e.key === 'C') clearWorld();
 });
 
+/**
+ * Resize the renderer, composer, camera, and sparkline canvas.
+ * Syncs devicePixelRatio and updates the TAN_HALF_FOV for orbit thresholds.
+ */
 function onResize() {
   const dpr = Math.min(devicePixelRatio || 1, 2); // e.g. window moved to another monitor
   // EffectComposer.setPixelRatio() calls setSize() internally, so only sync it

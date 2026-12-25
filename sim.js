@@ -13,6 +13,10 @@
  *   - `B`: neighbor counts that cause a dead cell to be born
  *   - `S`: neighbor counts that cause an alive cell to survive
  * @throws {Error} If the rule string doesn't match the expected pattern
+ *
+ * The regular expression `/^B([0-8]*)\/S([0-8]*)$/` validates the format.
+ * Duplicate digits are collapsed into a single count because they are stored
+ * in a Set.
  */
 export function parseRule(s) {
   const m = /^B([0-8]*)\/S([0-8]*)$/.exec(s);
