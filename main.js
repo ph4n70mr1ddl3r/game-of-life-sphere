@@ -416,8 +416,8 @@ function sizeSpark() {
 }
 /**
  * Draw the sparkline (population over the last HISTORY_MAX generations) on the canvas.
- * A single history sample is drawn as a flat line; max guards against a
- * flat/empty line when there is at least one live cell.
+ * A single history sample is drawn as a flat line at its value; the
+ * maximum floor of 2 prevents 0/0 division when all samples are 0.
  */
 function drawSpark() {
   sparkDirty = false; // drawSpark owns the flag: callers need not clear it
@@ -431,8 +431,9 @@ function drawSpark() {
   // duplicating the lone point inline rather than allocating a copy array.
   const single = history.length === 1;
   const count = single ? 2 : history.length;
-  // Use the maximum population seen, with a floor of 2 so the sparkline
-  // is never completely flat when there's at least one live cell.
+  // Use the maximum population seen, floored at 2: an all-zero history
+  // (e.g. right after clearWorld) then divides by 2 instead of 0/0, whose
+  // NaN coordinates would silently drop the stroke and draw nothing.
   let max = 2;
   for (const p of history) if (p > max) max = p;
   sctx.beginPath();
@@ -573,10 +574,11 @@ function updateCamera() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 /**
- * Handle a click/tap on the 3D view: toggle the nearest live cell.
+ * Handle a click/tap on the 3D view: toggle the cell under the cursor.
  * Fast path raycasts drawn cells (front-facing, near hemisphere only);
  * fallback picks the closest front-facing cell center by perpendicular
- * distance from the ray line, within a 2×circumradius tolerance.
+ * distance from the ray line, within a 2×circumradius tolerance — the
+ * cell is toggled whether it is currently live or dead.
  */
 function paintAt(e) {
   // The click may land before the next frame renders a drag/zoom: never
