@@ -362,7 +362,7 @@ function step() {
 //   age 1 → C_NEW (bright aqua newborn)
 //   ages 2–6 → linear blend from C_NEW toward C_MID (fully C_MID at age 6)
 //   ages 7–22 → additionally blend from C_MID toward C_OLD (fully C_OLD at age 22)
-//   dead, or age > 22 → C_DEAD.
+//   alive cells saturate at C_OLD beyond age 22; dead cells → C_DEAD.
 const C_DEAD = new THREE.Color(0x18202e);
 const C_NEW  = new THREE.Color(0xa6fff4);
 const C_MID  = new THREE.Color(0x6f9dff);
