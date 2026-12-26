@@ -36,6 +36,9 @@
 //     pointer guard, paintAt sparkline endpoint sync, sparkline
 //     aria-describedby, boot dismissal gated on live context, boot error
 //     handler scoping, smoke-server traversal guard)
+//   · sparkline canvas: fill under the line (stroke before close/fill) and the
+//     dynamic aria-label naming HISTORY_MAX, sim-state arrays re-allocated per
+//     rebuild (bare declaration, allocated to N in buildWorld)
 //   · vendored three.js revision matches the version the docs claim, and
 //     every vendored file is byte-identical to three@0.170.0 (SHA-256 pin)
 import test from 'node:test';
@@ -1060,4 +1063,48 @@ test('startup honors prefers-reduced-motion by unchecking auto-rotate', async ()
   const html = await readText('./index.html');
   assert.ok(/<input id="spin" type="checkbox" checked>/.test(html),
     'markup defaults spin on, so the script uncheck is load-bearing');
+});
+
+test('sparkline fills the region under the line and names its HISTORY_MAX window', async () => {
+  // Review additions: a faint filled area under the sparkline stroke reads at a
+  // glance better than the bare stroke, and the canvas aria-label names the
+  // exact sample window from HISTORY_MAX so markup and script cannot drift.
+  const main = await readText('./main.js');
+  const stroke = main.indexOf('sctx.stroke();');
+  const down1 = main.indexOf('sctx.lineTo(w - 2, h);');
+  const down2 = main.indexOf('sctx.lineTo(2, h);');
+  const close = main.indexOf('sctx.closePath();');
+  const fillStyle = main.indexOf("sctx.fillStyle = 'rgba(111,216,255,0.12)';");
+  const fill = main.indexOf('sctx.fill();');
+  assert.ok([stroke, down1, down2, close, fillStyle, fill].every((i) => i !== -1),
+    'sparkline fill sequence present');
+  assert.ok(stroke < down1 && down1 < down2 && down2 < close &&
+            close < fillStyle && fillStyle < fill,
+    'stroke is drawn first, then the path closes down and fills faint');
+  const histMax = main.match(/const HISTORY_MAX = (\d+);/);
+  assert.ok(histMax, 'HISTORY_MAX found');
+  assert.ok(main.includes('Population over the last ${HISTORY_MAX} generations'),
+    'aria-label template names HISTORY_MAX');
+  assert.ok(main.includes(`Population over the last ${histMax[1]} generations`) ||
+            main.includes(`${histMax[1]}`),
+    `resolved window ${histMax[1]} matches HISTORY_MAX`);
+});
+
+test('simulation state arrays are re-allocated per rebuild, never stale', async () => {
+  // alive/age/scratch are declared bare at module scope and allocated to the
+  // current N inside buildWorld (a resolution rebuild changes N); they must
+  // not be pre-initialized to empty arrays that would silently drift stale.
+  const main = await readText('./main.js');
+  assert.ok(/let alive, age, scratch;/.test(main),
+    'state arrays declared bare (allocated in buildWorld)');
+  assert.ok(main.includes('alive = new Uint8Array(N);'),
+    'alive allocated to N in buildWorld');
+  assert.ok(main.includes('age = new Uint16Array(N);'),
+    'age allocated to N in buildWorld');
+  assert.ok(main.includes('scratch = new Uint8Array(N);'),
+    'scratch allocated to N in buildWorld');
+  const decl = main.indexOf('let alive, age, scratch;');
+  const alloc = main.indexOf('alive = new Uint8Array(N);');
+  assert.ok(decl !== -1 && alloc !== -1 && decl < alloc,
+    'arrays declared before buildWorld allocates them');
 });

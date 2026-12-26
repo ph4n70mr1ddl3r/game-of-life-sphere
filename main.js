@@ -88,7 +88,8 @@ composer.addPass(new OutputPass());
 let cells = [], N = 0, avgR = 0; // avgR: mean cell circumradius (drag threshold below)
 let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
-let alive = new Uint8Array(0), age = new Uint16Array(0), scratch = new Uint8Array(0);
+// allocated in buildWorld for the current cell count (N changes on rebuild)
+let alive, age, scratch;
 let gen = 0, pop = 0, history = [];
 // fractional step accumulator for the frame loop (only the sub-step remainder
 // is kept); declared with the sim state because randomize()/clearWorld() reset
@@ -403,6 +404,9 @@ function updateInstances() {
 // ---------------- population sparkline ----------------
 const spark = $('spark');
 const sctx = spark.getContext('2d');
+// name the exact sample window from HISTORY_MAX; the markup carries no label
+// (only role=img + describedby), so this is the single source of truth
+spark.setAttribute('aria-label', `Population over the last ${HISTORY_MAX} generations`);
 // size the backing store to the CSS box × devicePixelRatio so the line stays crisp
 function sizeSpark() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -411,7 +415,7 @@ function sizeSpark() {
   if (spark.width !== w || spark.height !== h) { spark.width = w; spark.height = h; sparkDirty = true; } // next frame redraws at the new size
 }
 /**
- * Draw the sparkline (population over the last 140 generations) on the canvas.
+ * Draw the sparkline (population over the last HISTORY_MAX generations) on the canvas.
  * A single history sample is drawn as a flat line; max guards against a
  * flat/empty line when there is at least one live cell.
  */
@@ -445,6 +449,9 @@ function drawSpark() {
   const cw = spark.clientWidth;
   sctx.lineWidth = cw > 0 ? 1.5 * (spark.width / cw) : 1.5;
   sctx.stroke();
+  // close the stroked polyline down to the bottom edge and fill the region
+  // underneath with a faint tint — a filled area under the line reads better
+  // at a glance than the bare stroke
   sctx.lineTo(w - 2, h);
   sctx.lineTo(2, h);
   sctx.closePath();
