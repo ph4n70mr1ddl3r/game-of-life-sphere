@@ -25,12 +25,15 @@
 //     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
 //     import closure, shared-material disposal, paintAt front-facing guards
 //     (geometry-local face.normal lifted through the per-instance matrix),
-//     paintAt group-matrix refresh + world-space fallback, paintAt pose refresh, capture-loss
-//     clearance, context-loss recovery,
+//     paintAt group-matrix refresh + world-space fallback, paintAt pose refresh,
+//     press-point tap coordinates + exact visible-cap fallback test,
+//     capture-loss clearance, context-loss recovery,
 //     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
 //     no dead manifest, dvh panel sizing,
-//     idle-skip + step-banking + visibility guard, sparkline width guard,
-//     sub-threshold pointer jitter gating, wheel deltaMode normalization,
+//     idle-skip (paused or between steps) + step-banking + visibility guard,
+//     sparkline width guard,
+//     sub-threshold pointer jitter gating (threshold uses surface depth),
+//     wheel deltaMode normalization,
 //     composer MSAA target + startup resize sizing + guarded DPR sync,
 //     hint overlay click-through, context-loss notice pill, auxiliary-button
 //     pointer guard, paintAt sparkline endpoint sync, sparkline
@@ -270,9 +273,12 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
     }
 
     // manifold: every ring corner is shared by exactly 3 cells (dual face centers).
-    // Quantized keys at 1e7 (the same scale as main.js's seam keys): exact floats
-    // would split a corner whose copies differ by an ulp — corners are computed
-    // per-face in geodesic.js, so the 3 copies are near-identical, not bit-identical.
+    // A shared corner is the same face-center array in geodesic.js (computed
+    // once per face), so its coordinates are bit-identical across the 3
+    // incident cells (and after main.js spreads them into fresh Vector3s).
+    // Quantized keys at 1e7 (the same scale as main.js's seam keys) identify
+    // those identical corners without merging distinct ones; the quantization
+    // is defensive tolerance, matching the seam dedup, not a requirement.
     const cornerUse = new Map();
     for (const c of cells)
       for (const p of c.poly) {
@@ -845,36 +851,61 @@ test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)
   // fast-path raycast — the fallback's own refresh alone came too late.
   // (Behavior needs a browser; pin statically.)
   const main = await readText('./main.js');
-  assert.ok(/function paintAt\(e\) \{[\s\S]{0,600}?updateCamera\(\)[\s\S]{0,200}?camera\.updateMatrixWorld\(\)/.test(main),
-    'paintAt calls updateCamera() + camera.updateMatrixWorld() before raycasting');
+  assert.ok(/function paintAt\(x, y\) \{[\s\S]{0,600}?updateCamera\(\)[\s\S]{0,200}?camera\.updateMatrixWorld\(\)/.test(main),
+    'paintAt(x, y) calls updateCamera() + camera.updateMatrixWorld() before raycasting');
   assert.ok(main.includes('group.updateMatrixWorld(true);'),
     'paintAt force-refreshes group→mesh matrices before the fast-path raycast');
   assert.ok(main.indexOf('group.updateMatrixWorld(true);') < main.indexOf('raycaster.intersectObjects'),
     'group refresh precedes the fast-path raycast (the fallback refresh alone is too late)');
+  // a tap toggles the cell under the press point: the release point is up to
+  // one cell diameter away after sub-threshold drift, and could sit over a
+  // neighbour once the pointer crosses a cell edge
+  assert.ok(main.includes('paintAt(downX, downY)'), 'endPointer paints the press point, not the release point');
+  assert.ok(!main.includes('paintAt(e)'), 'no release-coordinate paintAt call');
 });
 
-test('paintAt fallback transforms local cell centers into world space', async () => {
+test('paintAt fallback transforms local cell centers and culls beyond the horizon', async () => {
   // cells[i].n is in the group's local space (auto-rotate spins group.rotation.y),
   // while the ray is world-space. Comparing the ray directly against the local
   // normal/center picks far-side cells once the sphere has rotated, so the
   // fallback must apply group.matrixWorld (refreshed before the fast path).
+  // Visibility on the unit sphere is exact and ray-independent: a cell center
+  // P is visible from camera O (|O| = dist > 1) iff P·O > 1 (the horizon
+  // tangent circle). A ray-direction dot product only approximates that and
+  // drifts with the view angle, so the exact horizon test must stay.
   const main = await readText('./main.js');
   assert.ok(main.includes('_P.copy(cells[i].n).transformDirection(group.matrixWorld)'),
     'fallback rotates each local cell center/normal by group.matrixWorld');
   assert.ok(!main.includes('if (D.dot(cells[i].n) > 0) continue;'),
     'fallback must not test a world ray against a group-local normal');
+  assert.ok(main.includes('if (_P.dot(O) <= 1) continue;'),
+    'fallback culls cells beyond the horizon via the exact P·O > 1 visibility test');
+  assert.ok(!main.includes('if (D.dot(_P) > 0) continue;'),
+    'ray-direction proxy for visibility must not return');
 });
 
 test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {
-  // The idle-skip is what keeps a paused app from burning GPU re-rendering a
-  // static frame; the acc guard keeps a hidden tab from banking a burst; the
-  // visibility handler re-baselines `last` so the first visible frame is
-  // honest. All three are static pins — behavior needs a browser.
+  // The idle-skip is what keeps the app from burning GPU re-rendering a static
+  // frame — paused, or playing at a rate below the display refresh with
+  // auto-rotate off (a frame with no step due changes nothing). Steps must be
+  // accumulated before the skip decision, or a due step would be dropped.
+  // The acc guard keeps a slow frame from spiraling; the visibility handler
+  // re-baselines `last` so the first visible frame is honest. All static pins
+  // — behavior needs a browser.
   const main = await readText('./main.js');
-  assert.ok(main.includes("const idleSkip = !playing && !spinning && !instancesDirty && !sparkDirty"),
-    'idle-skip condition present (paused + clean flags skip the redraw)');
+  assert.ok(main.includes('const idleSkip = !spinning && !instancesDirty && !sparkDirty'),
+    'idle-skip condition present (clean frame + no spin skips the redraw)');
+  assert.ok(main.includes('&& !viewDirty && gen === lastGen && pop === lastPop;'),
+    'idle-skip also respects camera/flag changes and stale HUD values');
+  assert.ok(!main.includes('const idleSkip = !playing'),
+    'idle-skip must not be gated on paused (slow playback skips empty frames too)');
   assert.ok(main.includes('if (idleSkip)'),
     'idle-skip if-guard present');
+  const frameStart = main.indexOf('function frame(now)');
+  const stepBlock = main.indexOf('if (playing) {', frameStart);
+  const skipCheck = main.indexOf('const idleSkip =', frameStart);
+  assert.ok(frameStart !== -1 && stepBlock !== -1 && skipCheck !== -1 && stepBlock < skipCheck,
+    'step accumulation runs before the idle-skip decision');
   assert.ok(main.includes('const MAX_STEPS_PER_FRAME = 8;'), 'catch-up bound pinned');
   assert.ok(main.includes('acc = Math.max(0, acc - Math.floor(acc));'),
     'banked steps dropped, only the sub-step remainder kept');
@@ -903,6 +934,10 @@ test('sub-threshold pointer jitter neither orbits nor forces a repaint', async (
   const single = move.slice(move.indexOf('if (pointers.size === 1)'), move.indexOf('} else if (pointers.size === 2)'));
   const gate = single.indexOf('if (dragged) {');
   assert.ok(gate !== -1, 'drag gate present in the single-pointer branch');
+  // cells lie on the unit sphere: a cell facing the camera sits at depth
+  // dist - 1, so the projected-diameter threshold must use (dist - 1), not dist
+  assert.ok(single.includes('2 * TAN_HALF_FOV * (dist - 1)'),
+    'cell threshold uses surface depth (dist - 1), not center distance');
   assert.ok(single.indexOf('Math.hypot(e.clientX - downX') < gate,
     'tap-vs-drag threshold is checked before the orbit gate');
   assert.ok(!single.slice(0, gate).includes('theta -='), 'no orbit rotation before the threshold');
@@ -1083,11 +1118,10 @@ test('sparkline fills the region under the line and names its HISTORY_MAX window
     'stroke is drawn first, then the path closes down and fills faint');
   const histMax = main.match(/const HISTORY_MAX = (\d+);/);
   assert.ok(histMax, 'HISTORY_MAX found');
-  assert.ok(main.includes('Population over the last ${HISTORY_MAX} generations'),
+  assert.ok(main.includes('`Population over the last ${HISTORY_MAX} generations`'),
     'aria-label template names HISTORY_MAX');
-  assert.ok(main.includes(`Population over the last ${histMax[1]} generations`) ||
-            main.includes(`${histMax[1]}`),
-    `resolved window ${histMax[1]} matches HISTORY_MAX`);
+  assert.ok(!main.includes(`Population over the last ${histMax[1]} generations`),
+    'aria-label must not hardcode the resolved window');
 });
 
 test('simulation state arrays are re-allocated per rebuild, never stale', async () => {

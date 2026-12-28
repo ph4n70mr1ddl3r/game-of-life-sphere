@@ -58,18 +58,19 @@ scene.add(group);
 
 // MSAA must live on the composer's render target: the default target has
 // samples:0 (verified in vendored EffectComposer), so cell edges would alias
-// despite antialias:true above. 4 samples is the WebGL2 sweet spot; its clone
-// (renderTarget2) inherits samples. The target is created at CSS size and
-// EffectComposer scales it by pixel ratio only in setSize()/setPixelRatio()
-// — crucially, when a custom target is passed the composer adopts its
-// width/height as the CSS size, so pre-scaling by pixel ratio here would
-// double-scale on HiDPI at the first resize. But the constructor never calls
-// setSize either, so without an explicit startup sizing (onResize() below,
-// invoked once before the first frame) the target stays at CSS resolution
-// on HiDPI displays and the final pass upscales a half-res image for the
-// whole session (until the first window resize). HalfFloatType matches the
-// composer's default (bloom chain). Pinned in test.mjs (.samples option +
-// unscaled constructor size + startup onResize call).
+// without an explicit multisampled target. 4 samples is the WebGL2 sweet
+// spot; its clone (renderTarget2) inherits samples. The target is created at
+// CSS size and EffectComposer scales it by pixel ratio only in
+// setSize()/setPixelRatio() — crucially, when a custom target is passed the
+// composer adopts its width/height as the CSS size, so pre-scaling by pixel
+// ratio here would double-scale on HiDPI at the first resize. But the
+// constructor never calls setSize either, so without an explicit startup
+// sizing (onResize() below, invoked once before the first frame) the target
+// stays at CSS resolution on HiDPI displays and the final pass upscales a
+// half-res image for the whole session (until the first window resize).
+// HalfFloatType matches the composer's default (bloom chain). Pinned in
+// test.mjs (.samples option + unscaled constructor size + startup onResize
+// call).
 const _csize = renderer.getSize(new THREE.Vector2());
 const composerTarget = new THREE.WebGLRenderTarget(
   _csize.x, _csize.y,
@@ -278,12 +279,13 @@ function buildWorld(freq) {
   // once — the same ring corner belongs to 3 cells, so the naive per-cell
   // loop would draw every segment twice (same alpha, just wasted vertices).
   // Dedup keys on quantized coordinates: buildGoldbergCells' canonical
-  // lattice keys guarantee the same corner has the same coordinates in
-  // every incident cell, so quantizing at 1e7 (far finer than any corner
-  // spacing — freq 20: min edge ~2.5e-2) identifies identical corners
-  // without merging distinct ones. Keying by Vector3 identity would not
-  // dedup here: buildWorld spreads each corner into a fresh Vector3 per
-  // cell above, so identity never matches across cells.
+  // lattice keys guarantee the same corner is bit-identical in every
+  // incident cell (each face center is computed once and shared), so
+  // quantizing at 1e7 (far finer than any corner spacing — freq 20: min edge
+  // ~2.5e-2) identifies identical corners without merging distinct ones.
+  // Keying by Vector3 identity would not dedup here: buildWorld spreads each
+  // corner into a fresh Vector3 per cell above, so identity never matches
+  // across cells.
   const lp = [];
   const seenEdge = new Set();
   const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
@@ -311,8 +313,8 @@ function buildWorld(freq) {
 }
 
 /**
- * Seed the simulation with a fractional live/dead pattern based on densityFrac.
- * Resets generation, accumulator, and flags a full repaint.
+ * Seed the simulation with a random live/dead pattern: each cell is live with
+ * probability densityFrac. Resets generation, accumulator, and flags a full repaint.
  */
 function randomize() {
   pop = 0;
@@ -425,10 +427,11 @@ function drawSpark() {
   sctx.clearRect(0, 0, w, h);
   if (history.length < 1) return;
   // history is capped at HISTORY_MAX samples by step(), so it *is* the
-  // window — x stretches it across the full width (the line grows as
-  // generations accumulate). A single sample (gen 0, just seeded/cleared)
-  // draws as a flat line at its value instead of nothing — handled by
-  // duplicating the lone point inline rather than allocating a copy array.
+  // window — x maps the current sample count across the full width (the
+  // curve fills in as generations accumulate). A single sample (gen 0, just
+  // seeded/cleared) draws as a flat line at its value instead of nothing —
+  // handled by duplicating the lone point inline rather than allocating a
+  // copy array.
   const single = history.length === 1;
   const count = single ? 2 : history.length;
   // Use the maximum population seen, floored at 2: an all-zero history
@@ -505,11 +508,15 @@ el.addEventListener('pointermove', (e) => {
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size === 1) {
     // 6px click-vs-drag threshold, but never smaller than the screen size of
-    // a cell diameter at the current zoom — a tap that drifts a few px rotating
-    // the sphere would otherwise paint a cell far from the down point.
+    // a cell diameter at the current zoom — a tap that drifts a few px would
+    // otherwise rotate the sphere and paint away from the down point.
+    // Cells lie on the unit sphere, so a cell facing the camera sits at depth
+    // dist − 1; its projected diameter is
+    //   2·avgR · innerHeight / (2 · TAN_HALF_FOV · (dist − 1)).
     // Cell sizes vary little (pentagons aside), so the mean r stands in for
-    // any single cell; TAN_HALF_FOV/dist are camera constants, hoisted above.
-    const cellPx = (N ? 2 * avgR : 0.3) * innerHeight / (2 * TAN_HALF_FOV * dist);
+    // any single cell; TAN_HALF_FOV is hoisted above and innerHeight is the
+    // canvas CSS height (the canvas fills the viewport).
+    const cellPx = (N ? 2 * avgR : 0.3) * innerHeight / (2 * TAN_HALF_FOV * (dist - 1));
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
     // Only orbit once the tap-vs-drag threshold is crossed: rotating on
     // sub-threshold jitter would move the sphere under a tap (painting a cell
@@ -531,7 +538,10 @@ const endPointer = (e) => {
   // fingers remain: re-baseline the pinch distance on the survivors, else
   // the next move ratios against a stale pair and the zoom jumps
   if (pointers.size >= 2) pinchD = pinchDist();
-  if (pointers.size === 0 && !dragged) paintAt(e);
+  // Toggle the cell under the press point (downX/downY), not the release
+  // point: sub-threshold drift still counts as a tap, and the release point
+  // could sit over a neighbour once the pointer crossed a cell edge.
+  if (pointers.size === 0 && !dragged) paintAt(downX, downY);
 };
 el.addEventListener('pointerup', endPointer);
 // a cancelled pointer is gone for good: clear the tap state so its later
@@ -574,20 +584,22 @@ function updateCamera() {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 /**
- * Handle a click/tap on the 3D view: toggle the cell under the cursor.
+ * Toggle the cell under the given viewport client coordinates (the press point).
  * Fast path raycasts drawn cells (front-facing, near hemisphere only);
- * fallback picks the closest front-facing cell center by perpendicular
- * distance from the ray line, within a 2×circumradius tolerance — the
- * cell is toggled whether it is currently live or dead.
+ * fallback picks the closest visible cell center by perpendicular distance
+ * from the ray line, within a 2×circumradius tolerance — the cell is toggled
+ * whether it is currently live or dead.
+ * @param {number} x - Viewport client X of the tap/click.
+ * @param {number} y - Viewport client Y of the tap/click.
  */
-function paintAt(e) {
+function paintAt(x, y) {
   // The click may land before the next frame renders a drag/zoom: never
   // raycast a stale pose. updateCamera() only sets position +
   // matrixWorldNeedsUpdate; setFromCamera reads camera.matrixWorld directly,
   // so refresh it or the ray uses last frame's pose.
   updateCamera();
   camera.updateMatrixWorld();
-  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // Raycaster.setFromCamera already normalizes the direction vector; the
   // explicit normalize here is retained as a defensive measure and to keep
@@ -625,11 +637,12 @@ function paintAt(e) {
       hit.object.getMatrixAt(hit.instanceId, _m);
       _m.multiplyMatrices(hit.object.matrixWorld, _m);
       _nrm.copy(hit.face.normal).transformDirection(_m);
-      // Accept only when the face normal has a meaningful forward component
-      // toward the ray. The threshold -1e-6 rejects back-facing hits and
-      // limb-edge hits (where the normal is perpendicular to the ray,
-      // yielding dot ≈ 0).
-      if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // back-facing-or-limb: let the fallback decide
+      // Accept only when the outward face normal points meaningfully against
+      // the ray direction (back toward the camera): dot < -1e-6. The threshold
+      // rejects limb-edge hits where the normal is perpendicular to the ray
+      // (dot ≈ 0) and the hit is not a reliable "aimed at this cell" signal;
+      // FrontSide culling already removes strictly back-facing triangles.
+      if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // edge-on/limb: let the fallback decide
     }
   }
   let cellIndex;
@@ -640,16 +653,15 @@ function paintAt(e) {
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
     // Missed every drawn polygon (seam, occluder, or empty space): toggle
-    // the front-facing cell whose center the ray passes closest to.
+    // the visible cell whose center the ray passes closest to.
     // Cell centers are group-local while the ray is world-space
     // (auto-rotate spins the group), so rotate each center by group.matrixWorld
     // (refreshed above, before the fast-path raycast) before testing it:
-    // skip far-side cells (outward normal pointing along the ray), then take
-    // the smallest perpendicular distance from a center to the ray line.
-    // Beyond ~2 cell widths the click was on empty space and should do
-    // nothing. (Comparing center directions instead would always find a
-    // "nearby" center somewhere on the sphere — including the far side —
-    // even for clicks on empty space.)
+    // skip cells beyond the horizon, then take the smallest perpendicular
+    // distance from a center to the ray line. Beyond one cell diameter the
+    // click was on empty space and should do nothing. (Comparing center
+    // directions instead would always find a "nearby" center somewhere on
+    // the sphere — including the far side — even for clicks on empty space.)
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
     let best = Infinity;
     cellIndex = -1;
@@ -657,20 +669,23 @@ function paintAt(e) {
       // The sphere is centered at the origin and the group only rotates about
       // it, so the rotated unit center is also the world-space outward normal.
       _P.copy(cells[i].n).transformDirection(group.matrixWorld);
-      // Skip far-side cells whose outward normal has a positive dot with the
-      // ray direction (i.e. the cell center faces away from the camera).
-      if (D.dot(_P) > 0) continue;
+      // A unit-sphere point is visible from camera O (|O| = dist > 1) iff
+      // P·O > 1 — the horizon circle is tangent to the view cone at P·O = 1.
+      // Exact for every ray in the viewport; testing the ray direction instead
+      // only approximates visibility and drifts with the view angle.
+      if (_P.dot(O) <= 1) continue;
       _rel.subVectors(_P, O);
       const along = _rel.dot(D);
-      // Skip if the cell center is behind the ray origin.
+      // Skip if the cell center is behind the ray origin (the perpendicular
+      // distance below projects onto the ray's forward half-line).
       if (along <= 0) continue;
       // Perpendicular distance from the ray line to the cell center (D is unit).
       const d2 = _rel.lengthSq() - along * along;
       if (d2 < best) { best = d2; cellIndex = i; }
     }
     if (cellIndex < 0) return;
-    // Tolerance: only accept if the clicked cell is within twice its circumradius,
-    // preventing toggles on distant cells or empty space beyond ~2 cell widths.
+    // Tolerance: only accept if the cell center is within 2× its circumradius
+    // (one cell diameter), preventing toggles on distant cells or empty space.
     const tol = 2 * cells[cellIndex].r;
     if (best > tol * tol) return;
   }
@@ -803,24 +818,8 @@ document.addEventListener('visibilitychange', () => {
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  // nothing changed since the last frame (paused, no spin, no camera move —
-  // drag/pinch/wheel set viewDirty) and the render from last frame is still
-  // on screen — skip the redraw so a paused app doesn't burn GPU/battery
-  // re-rendering a static frame. A pointer merely held still is no reason to
-  // render: sub-threshold moves neither orbit nor set viewDirty, real orbit
-  // moves set viewDirty (as do pinch and wheel), while a tap's paintAt leaves
-  // viewDirty alone and flags instancesDirty/sparkDirty instead — which this
-  // skip respects.
-  const spinning = spinEl.checked && pointers.size === 0;
-  // idle-skip: skip redraw when paused/clean so a static frame isn't re-rendered
-  // (burns GPU/battery). The final clause ensures we don't skip if the HUD
-  // values are already stale from the last render cycle.
-  const idleSkip = !playing && !spinning && !instancesDirty && !sparkDirty
-    && !viewDirty && gen === lastGen && pop === lastPop;
-  if (idleSkip) {
-    requestAnimationFrame(frame);
-    return;
-  }
+  // Advance the simulation before deciding whether to draw: a frame that
+  // contains a generation step sets instancesDirty/sparkDirty and must render.
   if (playing) {
     acc += dt * stepsPerSec;
     let steps = Math.min(Math.floor(acc), MAX_STEPS_PER_FRAME);
@@ -829,6 +828,24 @@ function frame(now) {
     // (should it ever bind) are discarded rather than banked, so a slow frame
     // cannot start a catch-up spiral.
     acc = Math.max(0, acc - Math.floor(acc));
+  }
+  // nothing changed since the last frame (paused or playing slower than the
+  // display, no spin, no camera move — drag/pinch/wheel/keyboard zoom set
+  // viewDirty) and the render from last frame is still on screen — skip the
+  // redraw so the app doesn't burn GPU/battery re-rendering a static frame.
+  // A pointer merely held still is no reason to render: sub-threshold moves
+  // neither orbit nor set viewDirty, real orbit moves set viewDirty (as do
+  // pinch and wheel), while a tap's paintAt leaves viewDirty alone and flags
+  // instancesDirty/sparkDirty instead — which this skip respects.
+  const spinning = spinEl.checked && pointers.size === 0;
+  // idle-skip: skip redraw when the frame is clean so a static frame isn't
+  // re-rendered (burns GPU/battery). The final clause ensures we don't skip
+  // if the HUD values are already stale from the last render cycle.
+  const idleSkip = !spinning && !instancesDirty && !sparkDirty
+    && !viewDirty && gen === lastGen && pop === lastPop;
+  if (idleSkip) {
+    requestAnimationFrame(frame);
+    return;
   }
 
   if (spinning) group.rotation.y += dt * 0.18;

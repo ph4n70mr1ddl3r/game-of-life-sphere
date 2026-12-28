@@ -3,8 +3,8 @@
 // this script exercises the real interaction paths (pause/step/reseed keys,
 // cell clicks, orbit drag, resize-while-paused, reduced motion) in a headless
 // Chromium. It needs playwright-core + a Chromium binary — neither is a
-// project dependency (the zero-dependency promise in the README stands), so
-// resolve them from the environment and SKIP cleanly (exit 0) when absent:
+// project dependency (npm test stays dependency-free), so resolve them from
+// the environment and SKIP cleanly (exit 0) when absent:
 //   npm i -g playwright-core  OR  PW_DIR=/path/to/node_modules/playwright-core
 //   npx playwright install chromium  (or set PW_EXE=/path/to/chromium)
 // A local static server is started on an ephemeral port; nothing is published.

@@ -42,7 +42,7 @@ GPU load.
   a select or slider — so Space/arrow keys go to that control; mouse-clicked buttons hand
   focus straight back; zoom keys apply only while the 3D view itself is focused)
 - Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
-  (1–60 steps/s); seed density (applied on Reseed); sphere resolution
+  (1–60 steps/s); seed density (2–60%, applied on Reseed); sphere resolution
   (162–4002 cells, rebuilding reseeds); and an auto-rotate toggle (on by
   default, off when your system requests reduced motion). Tab reaches the
   WebGL canvas itself, so the shortcuts above work without touching the panel.
@@ -59,10 +59,11 @@ pentagons alike (kept so the preset names stay canonical).
 
 Cells are flat: they simply brighten when alive — aqua → blue → violet as they age — and
 darken when dead. Nothing pops out of the surface.
-The sparkline tracks population over the last 140 generations. When paused
-with auto-rotate off, rendering stops too (idle frames are skipped) until
-something changes — a step, a click, a resize, or a camera move (drag, pinch,
-or wheel zoom all repaint).
+The sparkline tracks population over the last 140 generations. Idle frames are
+skipped whenever nothing has changed since the last render — paused, or playing
+slower than the display refresh, with auto-rotate off — so the GPU stays quiet
+until a step, a click, a resize, or a camera move (drag, pinch, wheel, or +/−
+zoom all repaint).
 Auto-rotate defaults to off when your system requests reduced motion, and turns off
 if that preference is enabled mid-session.
 
