@@ -24,15 +24,16 @@
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
 //     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
 //     import closure, shared-material disposal, paintAt front-facing guards
-//     (geometry-local face.normal lifted through the per-instance matrix),
-//     paintAt group-matrix refresh + world-space fallback, paintAt pose refresh,
+//     (geometry-local face.normal lifted through the per-instance matrix; no
+//     separate hit.distance guard), paintAt group-matrix refresh + world-space
+//     fallback + sphere-silhouette guard, paintAt pose refresh,
 //     press-point tap coordinates + exact visible-cap fallback test,
 //     capture-loss clearance, context-loss recovery,
 //     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
 //     no dead manifest, dvh panel sizing,
 //     idle-skip (paused or between steps) + step-banking + visibility guard,
 //     sparkline width guard,
-//     sub-threshold pointer jitter gating (threshold uses surface depth),
+//     tap-vs-drag slop gating (fixed 6px/10px slop, no cell-size scaling),
 //     wheel deltaMode normalization,
 //     composer MSAA target + startup resize sizing + guarded DPR sync,
 //     hint overlay click-through, context-loss notice pill, auxiliary-button
@@ -694,25 +695,29 @@ test('tabbable canvas has a visible focus ring (CSS in index.html)', async () =>
     'stylesheet gives the tabbable WebGL canvas a visible focus outline');
 });
 
-test('buildWorld disposes the shared cell material from either mesh', async () => {
-  // hexMesh/pentMesh share one material. Disposing via hexMesh?.material
-  // alone leaks it when hexMesh is null but pentMesh exists (freq 1 builds
-  // pentagons only); collecting from both meshes and disposing the set
-  // exactly once covers every rebuild path.
+test('buildWorld disposes the shared cell material once', async () => {
+  // hexMesh/pentMesh share one material; collecting into a Set and disposing
+  // it once avoids calling material.dispose() twice for the same material.
+  // (A zero-count mesh still holds the shared material — freq 1 is all
+  // pentagons — so hexMesh is never null once pentMesh exists; both are null
+  // only before the first build.)
   const main = await readText('./main.js');
   assert.ok(main.includes('for (const m of oldMats) m.dispose();'), 'shared material disposed once, from the collected set');
   assert.ok(main.includes('oldMats.add(o.material)'), 'materials collected from both instanced meshes');
-  assert.ok(!main.includes('hexMesh.material.dispose()'), 'no hexMesh-only material disposal (leaks on the pentMesh-only path)');
+  assert.ok(!main.includes('hexMesh.material.dispose()'), 'no hexMesh-only material disposal');
 });
 
 test('paintAt rejects back-facing/limb hits (static pin; behavior needs a browser)', async () => {
   // paintAt itself needs DOM/WebGL, so it cannot run under node --test; pin
-  // its three front-hemisphere guards statically instead (the same style as
-  // the other markup-consistency tests): a hit must carry a face normal and
-  // an instanceId, the world-space face normal must face the ray
-  // (dot < -1e-6, i.e. not back-facing and not exactly at the limb), and the
-  // hit must be nearer than the orbit distance. Dropping any one re-opens
-  // the far-side/limb toggle the fallback's tolerance is meant to govern.
+  // its front-hemisphere guards statically instead (the same style as the
+  // other markup-consistency tests): a hit must carry a face normal and an
+  // instanceId, and the world-space face normal must face the ray
+  // (dot < -1e-6, i.e. not back-facing and not exactly at the limb). For a
+  // flat cell plane (n·Q = 1), n·D = (1 − n·O)/|Q − O|, so the dot test is
+  // the exact near-hemisphere check (n·O > 1); a separate hit.distance < dist
+  // guard was redundant and slightly wrong at the limb (it compares the hit
+  // point to the camera radius, not to the horizon). FrontSide culling
+  // already removes strictly back-facing triangles.
   // face.normal is GEOMETRY-local in r170 (always +Z for these flat cells),
   // so lifting it through the mesh matrixWorld alone tests the group's Z
   // axis against the ray and rejects valid clicks at most group rotations —
@@ -725,8 +730,9 @@ test('paintAt rejects back-facing/limb hits (static pin; behavior needs a browse
   assert.ok(main.includes('_m.multiplyMatrices(hit.object.matrixWorld, _m)'), 'instance matrix composed under the mesh world matrix');
   assert.ok(main.includes('_nrm.copy(hit.face.normal).transformDirection(_m)'), 'face normal lifted to world space via the instance matrix');
   assert.ok(!main.includes('transformDirection(hit.object.matrixWorld)'), 'mesh-only normal lift must not return (geometry-local normal)');
-  assert.ok(main.includes('_nrm.dot(raycaster.ray.direction) >= -1e-6'), 'front-facing threshold pinned');
-  assert.ok(main.includes('if (hit && hit.distance < dist)'), 'near-hemisphere distance guard pinned');
+  assert.ok(main.includes('_nrm.dot(raycaster.ray.direction) >= -1e-6'), 'front-facing/horizon threshold pinned');
+  assert.ok(!main.includes('hit.distance < dist'),
+    'no separate distance guard (the lifted-normal dot test is the exact horizon check)');
 });
 
 test('vendored files are byte-identical to three@0.170.0 (hash pin)', async () => {
@@ -857,9 +863,9 @@ test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)
     'paintAt force-refreshes group→mesh matrices before the fast-path raycast');
   assert.ok(main.indexOf('group.updateMatrixWorld(true);') < main.indexOf('raycaster.intersectObjects'),
     'group refresh precedes the fast-path raycast (the fallback refresh alone is too late)');
-  // a tap toggles the cell under the press point: the release point is up to
-  // one cell diameter away after sub-threshold drift, and could sit over a
-  // neighbour once the pointer crosses a cell edge
+  // a tap toggles the cell under the press point: the release point can sit
+  // over a neighbour when the press point is near a cell edge and the pointer
+  // drifted within the tap slop
   assert.ok(main.includes('paintAt(downX, downY)'), 'endPointer paints the press point, not the release point');
   assert.ok(!main.includes('paintAt(e)'), 'no release-coordinate paintAt call');
 });
@@ -873,6 +879,9 @@ test('paintAt fallback transforms local cell centers and culls beyond the horizo
   // P is visible from camera O (|O| = dist > 1) iff P·O > 1 (the horizon
   // tangent circle). A ray-direction dot product only approximates that and
   // drifts with the view angle, so the exact horizon test must stay.
+  // Empty space outside the sphere silhouette must not toggle a limb cell:
+  // the fallback first requires the ray to meet the unit sphere
+  // (|O|² − (O·D)² ≤ 1 with O·D < 0; setFromCamera normalizes D).
   const main = await readText('./main.js');
   assert.ok(main.includes('_P.copy(cells[i].n).transformDirection(group.matrixWorld)'),
     'fallback rotates each local cell center/normal by group.matrixWorld');
@@ -882,6 +891,9 @@ test('paintAt fallback transforms local cell centers and culls beyond the horizo
     'fallback culls cells beyond the horizon via the exact P·O > 1 visibility test');
   assert.ok(!main.includes('if (D.dot(_P) > 0) continue;'),
     'ray-direction proxy for visibility must not return');
+  assert.ok(main.includes('const oDotD = O.dot(D);'), 'fallback computes O·D for the silhouette test');
+  assert.ok(main.includes('if (oDotD >= 0 || O.lengthSq() - oDotD * oDotD > 1) return;'),
+    'fallback rejects rays that miss the unit sphere (no outside-silhouette halo)');
 });
 
 test('frame loop: idle-skip, step banking guard, visibility re-baseline', async () => {
@@ -924,23 +936,27 @@ test('sparkline lineWidth guards the collapsed-panel Infinity case', async () =>
     'lineWidth falls back to 1.5 when the canvas has no CSS width');
 });
 
-test('sub-threshold pointer jitter neither orbits nor forces a repaint', async () => {
-  // Rotating on every single-pointer move — even below the tap-vs-drag
-  // threshold — moves the sphere under a tap (painting a cell away from the
-  // down point) and sets viewDirty (defeating the paused idle-skip). Orbiting
-  // must start only once the threshold is crossed.
+test('tap-vs-drag slop gates orbit (no cell-size scaling, no repaint below slop)', async () => {
+  // Rotating on every single-pointer move — even below the tap-vs-drag slop
+  // — would move the sphere under a tap and set viewDirty (defeating the
+  // paused idle-skip). Orbiting must start only once the slop is crossed.
+  // The slop is a small fixed CSS px value (6 mouse/pen, 10 touch): scaling
+  // it to a cell diameter swallowed ordinary drags at coarse resolution /
+  // close zoom (e.g. ~490px at freq 4, dist 1.6 on a 700px-high viewport)
+  // and then toggled a cell on release, because releases under the slop paint
+  // the press point.
   const main = await readText('./main.js');
   const move = main.slice(main.indexOf("el.addEventListener('pointermove'"), main.indexOf('const endPointer'));
   const single = move.slice(move.indexOf('if (pointers.size === 1)'), move.indexOf('} else if (pointers.size === 2)'));
   const gate = single.indexOf('if (dragged) {');
   assert.ok(gate !== -1, 'drag gate present in the single-pointer branch');
-  // cells lie on the unit sphere: a cell facing the camera sits at depth
-  // dist - 1, so the projected-diameter threshold must use (dist - 1), not dist
-  assert.ok(single.includes('2 * TAN_HALF_FOV * (dist - 1)'),
-    'cell threshold uses surface depth (dist - 1), not center distance');
+  assert.ok(single.includes("e.pointerType === 'touch' ? 10 : 6"),
+    'tap slop pinned (10px touch, 6px mouse/pen)');
+  assert.ok(!main.includes('cellPx') && !main.includes('TAN_HALF_FOV') && !main.includes('avgR'),
+    'no cell-diameter/zoom-scaled drag threshold (swallows drags, toggles on release)');
   assert.ok(single.indexOf('Math.hypot(e.clientX - downX') < gate,
-    'tap-vs-drag threshold is checked before the orbit gate');
-  assert.ok(!single.slice(0, gate).includes('theta -='), 'no orbit rotation before the threshold');
+    'tap-vs-drag slop is checked before the orbit gate');
+  assert.ok(!single.slice(0, gate).includes('theta -='), 'no orbit rotation before the slop is crossed');
   assert.ok(single.slice(gate).includes('theta -= dx * 0.005;'), 'orbit rotation gated on dragged');
   assert.ok(single.slice(gate).includes('viewDirty = true;'), 'viewDirty gated on dragged');
 });

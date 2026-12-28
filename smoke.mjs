@@ -1,7 +1,8 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
 // this script exercises the real interaction paths (pause/step/reseed keys,
-// cell clicks, orbit drag, resize-while-paused, reduced motion) in a headless
+// cell clicks inside/outside the sphere, short and long orbit drags,
+// resize-while-paused, context loss/restore, reduced motion) in a headless
 // Chromium. It needs playwright-core + a Chromium binary — neither is a
 // project dependency (npm test stays dependency-free), so resolve them from
 // the environment and SKIP cleanly (exit 0) when absent:
@@ -26,8 +27,9 @@ function skip(reason) {
 async function loadPlaywright() {
   const candidates = [];
   if (process.env.PW_DIR) candidates.push(process.env.PW_DIR);
+  // `npm root -g` is where a global `npm i -g playwright-core` lands; PW_DIR
+  // may point at the package itself or its parent node_modules (handled below).
   try { candidates.push(join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), 'playwright-core')); } catch { /* npm missing */ }
-  candidates.push(join(process.env.HOME || '', '.cache/ms-playwright'));
   for (const c of candidates) {
     try {
       const p = c.endsWith('playwright-core') ? c : join(c, 'playwright-core');
@@ -48,6 +50,14 @@ async function loadPlaywright() {
 
 function findChromium() {
   if (process.env.PW_EXE && existsSync(process.env.PW_EXE)) return process.env.PW_EXE;
+  // the loaded playwright-core's own expected binary (exact revision match)
+  try {
+    const own = pw.chromium.executablePath?.();
+    if (own && existsSync(own)) return own;
+  } catch { /* not configured */ }
+  // otherwise any cached Chromium under ~/.cache/ms-playwright (a revision
+  // mismatch usually still works, and is the common case when playwright-core
+  // was updated without re-running `playwright install`)
   const base = join(process.env.HOME || '', '.cache/ms-playwright');
   try {
     for (const d of readdirSync(base).sort().reverse()) {
@@ -155,6 +165,25 @@ try {
   await wait(300);
   ok('click after drag toggles a cell', Math.abs((await num('pop')) - popDrag2) === 1);
 
+  // a short drag past the tap slop orbits without painting (the slop is a
+  // small fixed px value, not a cell diameter — a cell-diameter threshold
+  // swallowed ordinary drags and toggled a cell on release)
+  const popShort = await num('pop');
+  await page.mouse.move(620, 350);
+  await page.mouse.down();
+  await page.mouse.move(660, 350, { steps: 8 });
+  await page.mouse.up();
+  await wait(300);
+  ok('short drag orbits without painting', (await num('pop')) === popShort);
+
+  // a click on empty space outside the sphere silhouette does nothing (the
+  // fallback covers seams/gaps on the sphere, not a halo beyond it: at this
+  // viewport/dist the sphere radius is ~299 px, so x=800 is ~51 px outside)
+  const popOut = await num('pop');
+  await page.mouse.click(800, 350);
+  await wait(300);
+  ok('click outside the sphere silhouette does not paint', (await num('pop')) === popOut);
+
   // Reseed key resets generation (while paused: stays 0)
   await page.keyboard.press('r');
   await wait(300);
@@ -217,6 +246,35 @@ try {
   const gr1 = await num('gen');
   await wait(500);
   ok('Space resumes (gen advances)', (await num('gen')) > gr1, `${gr1} -> ${await num('gen')}`);
+
+  // WebGL context loss: the notice pill appears while lost and hides once
+  // restored; the app keeps stepping afterwards.
+  const ctxLost = await page.evaluate(() => {
+    const gl = document.getElementById('gl').getContext('webgl2');
+    const ext = gl?.getExtension('WEBGL_lose_context');
+    if (!ext) return false;
+    window.__loseCtx = ext;
+    ext.loseContext();
+    return true;
+  });
+  if (!ctxLost) {
+    console.log('SKIP  context-loss checks (WEBGL_lose_context unavailable)');
+  } else {
+    await wait(300);
+    ok('context loss shows the notice pill',
+      await page.evaluate(() => document.getElementById('ctxnotice').classList.contains('show')));
+    await page.evaluate(() => window.__loseCtx.restoreContext());
+    await wait(600);
+    ok('context restore hides the pill',
+      await page.evaluate(() => !document.getElementById('ctxnotice').classList.contains('show')));
+    await page.mouse.click(620, 350); // focus canvas (also toggles a cell)
+    await page.keyboard.press('Space'); // pause
+    await wait(200);
+    const gRestore = await num('gen');
+    await page.keyboard.press('s');
+    await wait(250);
+    ok('stepping works after context restore', (await num('gen')) === gRestore + 1);
+  }
 
   ok('zero page/console errors throughout', errors.length === 0, errors.join(' | '));
   await ctx.close();

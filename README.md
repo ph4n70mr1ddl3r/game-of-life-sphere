@@ -36,7 +36,8 @@ GPU load.
 
 - **drag** — orbit the sphere · **scroll / pinch** — zoom
 - **click / tap a cell** — toggle it alive/dead (a click near a cell toggles the
-  nearest one, so seams are clickable too)
+  nearest one, so seams are clickable too; clicking empty space outside the
+  sphere does nothing)
 - **space** play/pause · **s / →** single step · **r** reseed · **c** clear · **+ / −** zoom
   (shortcuts are suspended while a panel control has focus — e.g. after Tab, or after clicking
   a select or slider — so Space/arrow keys go to that control; mouse-clicked buttons hand

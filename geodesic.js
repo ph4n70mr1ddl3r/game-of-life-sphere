@@ -29,7 +29,8 @@ const FIT_MARGIN = 0.96;
  * @param {number} freq subdivision frequency (>=1). Cell count = 10*freq^2 + 2.
  * @returns {Array<object>} One record per cell:
  *   `center` [x,y,z] (outward unit normal), `poly` [[x,y,z]...] (ordered ring of corners),
- *   `r` (mean center-to-corner distance), `neighbors` [indices] of cells sharing an edge
+ *   `r` (mean chord distance from cell center to ring corner on the unit sphere),
+ *   `neighbors` [indices] of cells sharing an edge
  *   (6 for hexagons, 5 for pentagons), `pent` boolean, `frame` {u,w} (tangent basis),
  *   and `radius` (fitted drawn radius).
  */

@@ -86,7 +86,7 @@ composer.addPass(new OutputPass());
 // index.html create (a classic script's `let speed` would shadow #speed's
 // global cleanly too — but an undeclared `speed = …` anywhere would silently
 // write to that global instead. Keep bare id-named assignments out.)
-let cells = [], N = 0, avgR = 0; // avgR: mean cell circumradius (drag threshold below)
+let cells = [], N = 0;
 let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
 // allocated in buildWorld for the current cell count (N changes on rebuild)
@@ -156,7 +156,6 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // (see sim.js stepGeneration); only the masks are kept — nothing reads the
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
-let TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 const MAX_STEPS_PER_FRAME = 8; // upper bound on generations simulated per frame;
   // with dt clamped to 0.05 s and stepsPerSec <= 60, a frame can need at most
   // 3 steps — so this cap only guards against a future slower/faster combination
@@ -196,8 +195,9 @@ function flatPolyGeometry(sides) {
 function buildWorld(freq) {
   // Build the Goldberg polyhedron sphere and initialize simulation state.
   // hexMesh and pentMesh share one material — collect both meshes' materials
-  // and dispose the set exactly once (either mesh may still be null before
-  // the first build). InstancedMesh.dispose() also releases the
+  // and dispose the set exactly once (disposing per mesh would hit the shared
+  // material twice; either mesh may still be null before the first build).
+  // InstancedMesh.dispose() also releases the
   // instanceMatrix/instanceColor GPU buffers, which geometry.dispose()
   // does not touch.
   const oldMats = new Set();
@@ -223,7 +223,6 @@ function buildWorld(freq) {
     pent: c.pent,
   }));
   N = cells.length;
-  avgR = cells.reduce((s, c) => s + c.r, 0) / N;
   alive = new Uint8Array(N);
   age = new Uint16Array(N);
   scratch = new Uint8Array(N);
@@ -237,7 +236,9 @@ function buildWorld(freq) {
 
   hexMesh = new THREE.InstancedMesh(flatPolyGeometry(6), mat, hexIdx.length);
   pentMesh = new THREE.InstancedMesh(flatPolyGeometry(5), mat, pentIdx.length);
-  hexMesh.frustumCulled = pentMesh.frustumCulled = false; // instance bounds != geometry bounds
+  // the sphere is always centered in view (the camera looks at the origin) —
+  // skip per-object frustum culling
+  hexMesh.frustumCulled = pentMesh.frustumCulled = false;
   // direct index assignment (an indexOf per cell would be O(N²) at high resolution)
   hexIdx.forEach((ci, k) => { cells[ci].mesh = hexMesh; cells[ci].local = k; });
   pentIdx.forEach((ci, k) => { cells[ci].mesh = pentMesh; cells[ci].local = k; });
@@ -276,16 +277,15 @@ function buildWorld(freq) {
 
   // faint cell borders in the seams (r=0.995 shell, between occluder and
   // cell plane, so they only show through gaps). Each shared edge is emitted
-  // once — the same ring corner belongs to 3 cells, so the naive per-cell
-  // loop would draw every segment twice (same alpha, just wasted vertices).
-  // Dedup keys on quantized coordinates: buildGoldbergCells' canonical
-  // lattice keys guarantee the same corner is bit-identical in every
-  // incident cell (each face center is computed once and shared), so
-  // quantizing at 1e7 (far finer than any corner spacing — freq 20: min edge
-  // ~2.5e-2) identifies identical corners without merging distinct ones.
-  // Keying by Vector3 identity would not dedup here: buildWorld spreads each
-  // corner into a fresh Vector3 per cell above, so identity never matches
-  // across cells.
+  // once — adjacent cells both walk the edge, so the naive per-cell loop
+  // would draw every segment twice (same alpha, just wasted vertices).
+  // Dedup keys on quantized coordinates: each ring corner is a face center
+  // shared by exactly 3 cells and computed once in buildGoldbergCells, so it
+  // is bit-identical in every incident cell; quantizing at 1e7 (far finer
+  // than any corner spacing — freq 20: min edge ~2.5e-2) identifies identical
+  // corners without merging distinct ones. Keying by Vector3 identity would
+  // not dedup here: buildWorld spreads each corner into a fresh Vector3 per
+  // cell above, so identity never matches across cells.
   const lp = [];
   const seenEdge = new Set();
   const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
@@ -507,20 +507,18 @@ el.addEventListener('pointermove', (e) => {
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
   if (pointers.size === 1) {
-    // 6px click-vs-drag threshold, but never smaller than the screen size of
-    // a cell diameter at the current zoom — a tap that drifts a few px would
-    // otherwise rotate the sphere and paint away from the down point.
-    // Cells lie on the unit sphere, so a cell facing the camera sits at depth
-    // dist − 1; its projected diameter is
-    //   2·avgR · innerHeight / (2 · TAN_HALF_FOV · (dist − 1)).
-    // Cell sizes vary little (pentagons aside), so the mean r stands in for
-    // any single cell; TAN_HALF_FOV is hoisted above and innerHeight is the
-    // canvas CSS height (the canvas fills the viewport).
-    const cellPx = (N ? 2 * avgR : 0.3) * innerHeight / (2 * TAN_HALF_FOV * (dist - 1));
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > Math.max(6, cellPx)) dragged = true;
-    // Only orbit once the tap-vs-drag threshold is crossed: rotating on
-    // sub-threshold jitter would move the sphere under a tap (painting a cell
-    // away from the down point) and force a repaint while paused.
+    // Tap-vs-drag slop in CSS px: within the slop the release is a tap and
+    // paintAt toggles the cell under the PRESS point, so drift cannot shift
+    // the target; past it the gesture orbits and never paints. Mouse/pen
+    // clicks barely move (6px); fingers drift more, so touch gets 10px.
+    // Scaling the slop to a cell diameter (tried before) swallowed ordinary
+    // drags at coarse resolution / close zoom — ~145px at freq 4, default
+    // zoom on a 700px-high viewport — and then toggled a cell on release.
+    const slop = e.pointerType === 'touch' ? 10 : 6;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > slop) dragged = true;
+    // Only orbit once the tap-vs-drag slop is crossed: rotating on
+    // sub-threshold jitter would move the sphere under a tap and force a
+    // repaint while paused.
     if (dragged) {
       theta -= dx * 0.005;
       phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
@@ -586,9 +584,9 @@ const ndc = new THREE.Vector2();
 /**
  * Toggle the cell under the given viewport client coordinates (the press point).
  * Fast path raycasts drawn cells (front-facing, near hemisphere only);
- * fallback picks the closest visible cell center by perpendicular distance
- * from the ray line, within a 2×circumradius tolerance — the cell is toggled
- * whether it is currently live or dead.
+ * fallback picks the closest visible cell center inside the sphere silhouette
+ * by perpendicular distance from the ray line, within a 2×circumradius
+ * tolerance — the cell is toggled whether it is currently live or dead.
  * @param {number} x - Viewport client X of the tap/click.
  * @param {number} y - Viewport client Y of the tap/click.
  */
@@ -601,32 +599,23 @@ function paintAt(x, y) {
   camera.updateMatrixWorld();
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  // Raycaster.setFromCamera already normalizes the direction vector; the
-  // explicit normalize here is retained as a defensive measure and to keep
-  // the invariant that direction is unit-length throughout paintAt.
-  raycaster.ray.direction.normalize();
+  // Raycaster.setFromCamera normalizes ray.direction (three r170); the
+  // fallback's perpendicular-distance math below relies on |D| = 1.
   // The meshes' matrixWorld are stale from auto-rotate: force-propagate
   // group→meshes once per click so both the fast path and the fallback
   // test the rendered pose.
   group.updateMatrixWorld(true);
   // Fast path: an exact hit on a drawn cell. The occluder is NOT in the
-  // list, so a click aimed at a seam between cells must not fall through
-  // and toggle a cell on the far side. intersectObjects returns hits
-  // sorted by distance (three r170) and we only accept hits nearer than
-  // `dist` (the camera's distance from sphere origin), i.e. the near
-  // hemisphere; the fallback below then picks the nearest front cell.
-  // All three guards matter: the material is FrontSide (the default), so
-  // back-facing triangles never intersect — hits[0] can only be back-facing
-  // when the click is on a cell exactly at the limb. There the limb cell
-  // is edge-on to the ray (face normal perpendicular to it) and its
-  // zero-area hit is not a reliable "aimed at this cell" signal, so limb
-  // clicks fall to the fallback below, which is guarded by a
-  // perpendicular-distance tolerance instead.
-  // face.normal is GEOMETRY-local in r170 (computed from the flat polygon's
-  // local vertices — always +Z here), so the mesh matrixWorld alone does NOT
-  // lift it to world space: the per-instance matrix must compose in front of
-  // it. (The old mesh-only lift compared the group's Z axis against the ray,
-  // rejecting valid clicks at random group rotations.)
+  // raycast list, so a click aimed at a seam or gap misses and falls to the
+  // fallback below (nearest visible cell center) instead of being blocked or
+  // toggling a cell on the far side. intersectObjects returns hits sorted by
+  // distance (three r170) and the FrontSide material already culls back-facing
+  // triangles, so hits[0] is the nearest front-facing cell. face.normal is
+  // GEOMETRY-local in r170 (computed from the flat polygon's local vertices —
+  // always +Z here), so the mesh matrixWorld alone does NOT lift it to world
+  // space: the per-instance matrix must compose in front of it. (The old
+  // mesh-only lift compared the group's Z axis against the ray, rejecting
+  // valid clicks at random group rotations.)
   const hits = raycaster.intersectObjects([hexMesh, pentMesh]);
   let hit = hits.length ? hits[0] : null;
   if (hit) {
@@ -637,32 +626,34 @@ function paintAt(x, y) {
       hit.object.getMatrixAt(hit.instanceId, _m);
       _m.multiplyMatrices(hit.object.matrixWorld, _m);
       _nrm.copy(hit.face.normal).transformDirection(_m);
-      // Accept only when the outward face normal points meaningfully against
-      // the ray direction (back toward the camera): dot < -1e-6. The threshold
-      // rejects limb-edge hits where the normal is perpendicular to the ray
-      // (dot ≈ 0) and the hit is not a reliable "aimed at this cell" signal;
-      // FrontSide culling already removes strictly back-facing triangles.
-      if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null; // edge-on/limb: let the fallback decide
+      // For a flat cell plane n·Q = 1, so n·D = (1 − n·O)/|Q − O|: dot < -1e-6
+      // is the exact near-hemisphere test (n·O > 1 + 1e-6·|Q − O|) and also
+      // rejects edge-on limb hits (dot ≈ 0) whose slivers are not a reliable
+      // "aimed at this cell" signal — those go to the fallback. No separate
+      // distance guard is needed: the dot test already implies n·O > 1.
+      if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null;
     }
   }
   let cellIndex;
-  // `dist` = camera distance from sphere origin; hits with
-  // hit.distance >= dist are on the far hemisphere or beyond and are
-  // rejected so only near-hemisphere cells can be toggled by a click.
-  if (hit && hit.distance < dist) {
+  if (hit) {
     cellIndex = hit.object === hexMesh ? hexIds[hit.instanceId] : pentIds[hit.instanceId];
   } else {
-    // Missed every drawn polygon (seam, occluder, or empty space): toggle
-    // the visible cell whose center the ray passes closest to.
+    // Missed every drawn polygon (a seam/gap or empty space): toggle the
+    // visible cell whose center the ray passes closest to.
     // Cell centers are group-local while the ray is world-space
     // (auto-rotate spins the group), so rotate each center by group.matrixWorld
-    // (refreshed above, before the fast-path raycast) before testing it:
-    // skip cells beyond the horizon, then take the smallest perpendicular
-    // distance from a center to the ray line. Beyond one cell diameter the
-    // click was on empty space and should do nothing. (Comparing center
-    // directions instead would always find a "nearby" center somewhere on
-    // the sphere — including the far side — even for clicks on empty space.)
+    // (refreshed above, before the fast-path raycast) before testing it.
     const O = raycaster.ray.origin, D = raycaster.ray.direction;
+    // Empty space outside the sphere's silhouette has no cell: require the
+    // ray to actually meet the unit sphere. Without this, a ray grazing the
+    // limb still has a small perpendicular distance to a far limb center and
+    // toggles it from tens of px outside the visible disk (the world-unit
+    // tolerance widens in angle as the center gets farther away). D is unit,
+    // so |O|² − (O·D)² is the squared distance from the origin to the ray
+    // line; the ray meets the unit sphere iff that is ≤ 1 and O·D < 0 (the
+    // camera is outside the unit sphere: 1.6 ≤ dist ≤ 8).
+    const oDotD = O.dot(D);
+    if (oDotD >= 0 || O.lengthSq() - oDotD * oDotD > 1) return;
     let best = Infinity;
     cellIndex = -1;
     for (let i = 0; i < N; i++) {
@@ -685,7 +676,7 @@ function paintAt(x, y) {
     }
     if (cellIndex < 0) return;
     // Tolerance: only accept if the cell center is within 2× its circumradius
-    // (one cell diameter), preventing toggles on distant cells or empty space.
+    // (one cell diameter), preventing toggles on distant cells.
     const tol = 2 * cells[cellIndex].r;
     if (best > tol * tol) return;
   }
@@ -700,10 +691,10 @@ function paintAt(x, y) {
 }
 
 // ---------------- UI wiring ----------------
-// addEventListener throughout: on* property assignment silently drops the
-// handler in strict mode if a same-named readonly property exists (e.g. a
-// `speed` global from an id'd element — see the named-globals note above
-// the simulation state), whereas a listener reference fails loudly nowhere.
+// addEventListener throughout: assigning an `on*` property can silently drop
+// the handler in strict mode if a same-named readonly property exists (e.g. a
+// `speed` global from an id'd element — see the named-globals note above the
+// simulation state), whereas addEventListener always registers the listener.
 // After a *mouse* click, return focus to <body>: a clicked button otherwise
 // keeps focus, and the keydown handler below skips BUTTON targets — s/r/→
 // would silently do nothing until the user notices and clicks elsewhere
@@ -757,7 +748,7 @@ window.addEventListener('keydown', (e) => {
 
 /**
  * Resize the renderer, composer, camera, and sparkline canvas.
- * Syncs devicePixelRatio and updates the TAN_HALF_FOV for orbit thresholds.
+ * Syncs devicePixelRatio and the camera projection.
  */
 function onResize() {
   const dpr = Math.min(devicePixelRatio || 1, 2); // e.g. window moved to another monitor
@@ -773,9 +764,6 @@ function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
   sizeSpark();
-  // Recompute TAN_HALF_FOV whenever the viewport changes, so cellPx thresholds
-  // in pointer events adapt correctly even if fov is ever changed dynamically.
-  TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   viewDirty = true; // even while paused, the resized frame must be redrawn once
   // (camera moves set it too — see the orbit/wheel handlers)
 }
