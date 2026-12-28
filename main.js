@@ -589,10 +589,9 @@ function paintAt(e) {
   camera.updateMatrixWorld();
   ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  // three's Ray stores direction unnormalized (vendor Ray constructor does
-  // not normalize), but the paintAt math below treats it as a unit vector:
-  // the face-normal dot test, the far-side check, and `hit.distance < dist`
-  // are all distances/scaling-sensitive to |direction|.
+  // Raycaster.setFromCamera already normalizes the direction vector; the
+  // explicit normalize here is retained as a defensive measure and to keep
+  // the invariant that direction is unit-length throughout paintAt.
   raycaster.ray.direction.normalize();
   // The meshes' matrixWorld are stale from auto-rotate: force-propagate
   // group→meshes once per click so both the fast path and the fallback
