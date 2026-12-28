@@ -38,11 +38,11 @@ export function buildGoldbergCells(freq) {
   if (!(Number.isInteger(freq) && freq >= 1)) throw new Error('freq must be an integer >= 1');
 
   // --- icosahedron (12 verts, 20 faces), all vertices on the unit sphere ---
-  const t = (1 + Math.sqrt(5)) / 2;
+  const PHI = (1 + Math.sqrt(5)) / 2;
   const baseV = [
-    [-1,  t, 0], [ 1,  t, 0], [-1, -t, 0], [ 1, -t, 0],
-    [ 0, -1, t], [ 0,  1, t], [ 0, -1, -t], [ 0,  1, -t],
-    [ t,  0, -1], [ t,  0, 1], [-t,  0, -1], [-t,  0, 1],
+    [-1,  PHI, 0], [ 1,  PHI, 0], [-1, -PHI, 0], [ 1, -PHI, 0],
+    [ 0, -1, PHI], [ 0,  1, PHI], [ 0, -1, -PHI], [ 0,  1, -PHI],
+    [ PHI,  0, -1], [ PHI,  0, 1], [-PHI,  0, -1], [-PHI,  0, 1],
   ].map(norm);
   const baseF = [
     [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],

@@ -5,6 +5,9 @@
   "version": "1.0.0",
   "description": "Conway-style Game of Life on a Goldberg polyhedron — a sphere of hexagons (plus 12 pentagons)",
   "license": "MIT",
+  "repository": "https://github.com/ph4n70mr1ddl3r/game-of-life-sphere",
+  "homepage": "https://github.com/ph4n70mr1ddl3r/game-of-life-sphere",
+  "bugs": "https://github.com/ph4n70mr1ddl3r/game-of-life-sphere/issues",
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "python3 -m http.server 8000",
