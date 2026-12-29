@@ -1,10 +1,11 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
 // this script exercises the real interaction paths (pause/step/reseed keys,
-// cell clicks inside/outside the sphere, short and long orbit drags,
-// resize-while-paused, context loss/restore, reduced motion) in a headless
-// Chromium. It needs playwright-core + a Chromium binary — neither is a
-// project dependency (npm test stays dependency-free), so resolve them from
+// cell clicks inside/outside the sphere, short and long orbit drags, canvas
+// focus, sparkline render, max resolution, resize-while-paused, context
+// loss/restore, reduced motion) in a headless Chromium. It needs
+// playwright-core + a Chromium binary — neither is a project dependency
+// (npm test stays dependency-free) — so resolve them from
 // the environment and SKIP cleanly (exit 0) when absent:
 //   npm i -g playwright-core  OR  PW_DIR=/path/to/node_modules/playwright-core
 //   npx playwright install chromium  (or set PW_EXE=/path/to/chromium)
@@ -120,6 +121,16 @@ try {
   ok('boot overlay dismissed after first frame', await page.evaluate(() => !document.getElementById('boot')));
   ok('no page errors on load', errors.length === 0, errors.join(' | '));
 
+  // the sparkline is drawn on the first frame alongside the boot dismissal
+  const sparkPainted = await page.evaluate(() => {
+    const s = document.getElementById('spark');
+    const d = s.getContext('2d').getImageData(0, 0, s.width, s.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+    return n;
+  });
+  ok('sparkline drawn on first frame', sparkPainted > 0, `${sparkPainted} painted px`);
+
   // playing: generation advances
   await wait(600);
   const g1 = await num('gen');
@@ -129,6 +140,8 @@ try {
 
   // focus canvas, Space pauses
   await page.mouse.click(620, 350);
+  ok('clicking the canvas focuses it (shortcuts target the view)',
+    await page.evaluate(() => document.activeElement?.id === 'gl'));
   await page.keyboard.press('Space');
   await wait(300);
   const gp = await num('gen');
@@ -213,6 +226,22 @@ try {
   await wait(600);
   ok('resolution 6 shows 362 cells', (await txt('cellcount')).startsWith('362 cells'));
   // note: reseed-on-rebuild leaves gen 0; app still paused (play state preserved)
+
+  // densest preset: label + hit-testing still toggle exactly one cell
+  await page.selectOption('#res', '20');
+  await wait(800);
+  const cc20 = await txt('cellcount');
+  ok('resolution 20 shows 4002 cells', cc20.startsWith('4002 cells'), cc20);
+  const pop20 = await num('pop');
+  await page.mouse.click(620, 350);
+  // wait for the rendered HUD (updateHud runs after the frame's render, which
+  // is slowest at this density under software GL) rather than a fixed sleep
+  await page.waitForFunction((p) => Number(document.getElementById('pop').textContent) !== p,
+    pop20, { timeout: 5000 }).catch(() => {});
+  const pop20b = await num('pop');
+  ok('click toggles one cell at resolution 20', Math.abs(pop20b - pop20) === 1, `${pop20} -> ${pop20b}`);
+  await page.selectOption('#res', '6');
+  await wait(600);
 
   // Rule change + stepping still work
   await page.selectOption('#rule', 'B3/S23');

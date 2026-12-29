@@ -22,16 +22,18 @@
 //     README, capture-phase boot error handler, mouse-click blur,
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
-//     + its focus ring, FIT_R_FRAC/FIT_MARGIN fit caps, vendored-addon
-//     import closure, shared-material disposal, paintAt front-facing guards
-//     (geometry-local face.normal lifted through the per-instance matrix; no
-//     separate hit.distance guard), paintAt group-matrix refresh + world-space
-//     fallback + sphere-silhouette guard, paintAt pose refresh,
+//     + its focus ring + pointerdown focus, FIT_R_FRAC/FIT_MARGIN fit caps,
+//     vendored-addon import closure, shared-material disposal, paintAt
+//     front-facing guards (geometry-local face.normal lifted through the
+//     per-instance matrix; no separate hit.distance guard), paintAt
+//     group-matrix refresh + world-space fallback + sphere-silhouette guard,
+//     paintAt pose refresh,
 //     press-point tap coordinates + exact visible-cap fallback test,
 //     capture-loss clearance, context-loss recovery,
 //     clear shortcut + hint sync, keyboard +/- zoom, reseed/clear acc reset,
 //     no dead manifest, dvh panel sizing,
-//     idle-skip (paused or between steps) + step-banking + visibility guard,
+//     idle-skip (paused or between steps) + step-banking + non-negative dt
+//     clamp + visibility guard,
 //     sparkline width guard,
 //     tap-vs-drag slop gating (fixed 6px/10px slop, no cell-size scaling),
 //     wheel deltaMode normalization,
@@ -644,6 +646,11 @@ test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reac
   assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
   assert.ok(main.includes("setAttribute('aria-label'"), 'canvas labelled for AT');
   assert.ok(main.includes("renderer.domElement.id = 'gl';"), 'WebGL canvas carries the #gl stylesheet hook');
+  // tabIndex alone does not guarantee focus on click in every browser (Safari
+  // does not focus non-control elements on pointerdown), so the handler
+  // focuses the canvas explicitly — +/- zoom gates on e.target === el.
+  assert.ok(main.includes('el.focus({ preventScroll: true });'),
+    'pointerdown focuses the canvas so the documented shortcuts target the view after a click');
 });
 
 test('fit caps in geodesic.js are pinned (FIT_R_FRAC, FIT_MARGIN)', async () => {
@@ -919,6 +926,8 @@ test('frame loop: idle-skip, step banking guard, visibility re-baseline', async 
   assert.ok(frameStart !== -1 && stepBlock !== -1 && skipCheck !== -1 && stepBlock < skipCheck,
     'step accumulation runs before the idle-skip decision');
   assert.ok(main.includes('const MAX_STEPS_PER_FRAME = 8;'), 'catch-up bound pinned');
+  assert.ok(main.includes('const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));'),
+    'dt is clamped to [0, 0.05] (a negative rAF delta cannot wrap acc into a phantom step)');
   assert.ok(main.includes('acc = Math.max(0, acc - Math.floor(acc));'),
     'banked steps dropped, only the sub-step remainder kept');
   assert.ok(main.includes("document.addEventListener('visibilitychange'"),

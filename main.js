@@ -156,10 +156,11 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // (see sim.js stepGeneration); only the masks are kept — nothing reads the
 // parsed Sets after this point
 let { B: ruleB, S: ruleS } = ruleMasks(parseRule($('rule').value));
-const MAX_STEPS_PER_FRAME = 8; // upper bound on generations simulated per frame;
-  // with dt clamped to 0.05 s and stepsPerSec <= 60, a frame can need at most
-  // 3 steps — so this cap only guards against a future slower/faster combination
-  // and a hidden tab cannot bank a catch-up burst.
+// upper bound on generations simulated per frame: with dt clamped to 0.05 s
+// and stepsPerSec <= 60, a frame can need at most 3 steps — so this cap only
+// guards against a future slower/faster combination and a hidden tab cannot
+// bank a catch-up burst.
+const MAX_STEPS_PER_FRAME = 8;
 const HISTORY_MAX = 140; // sparkline window, in generations
 
 // scratch objects, reused everywhere instead of allocating per cell/frame
@@ -213,7 +214,7 @@ function buildWorld(freq) {
   cells = raw.map((c) => ({
     n: new THREE.Vector3(...c.center),          // outward normal / cell center
     poly: c.poly.map((p) => new THREE.Vector3(...p)),
-    r: c.r,                                     // circumradius on the unit sphere
+    r: c.r,                                     // mean circumradius (mean chord distance to ring corners)
     // ring-aligned tangent frame (u at ring corner 0, w = n × u) and the
     // fitted drawn radius that keeps the flat cell inside the true cell
     u: new THREE.Vector3(...c.frame.u),
@@ -371,9 +372,8 @@ const C_MID  = new THREE.Color(0x6f9dff);
 const C_OLD  = new THREE.Color(0x6a3ee8);
 
 /**
- * Write per-instance colors from alive/age state.
- * Age 1 = newborn bright aqua; ages 2–6 lerp toward mid-blue; ages 7–22
- * lerp toward violet; dead cells stay dark.
+ * Write per-instance colors from alive/age state using the age-to-color
+ * mapping above, then flag the instanceColor buffers for upload.
  */
 function updateInstances() {
   for (let i = 0; i < N; i++) {
@@ -493,6 +493,10 @@ el.addEventListener('pointerdown', (e) => {
   // press (button 2/5) — would otherwise toggle a cell on pointerup (and
   // summon the context menu on top)
   if (e.button !== 0 && e.pointerType !== 'touch') return;
+  // focus the canvas explicitly: it is tabbable, but not every browser moves
+  // focus to a non-control element on pointerdown (Safari), and the documented
+  // shortcuts (+/- zoom gates on e.target === el) should work after a click
+  el.focus({ preventScroll: true });
   // a failed capture must not abort the handler (the pointer would never be
   // tracked, so the following move/up — including tap-to-toggle — would
   // silently do nothing); tracking proceeds without capture
@@ -585,8 +589,8 @@ const ndc = new THREE.Vector2();
  * Toggle the cell under the given viewport client coordinates (the press point).
  * Fast path raycasts drawn cells (front-facing, near hemisphere only);
  * fallback picks the closest visible cell center inside the sphere silhouette
- * by perpendicular distance from the ray line, within a 2×circumradius
- * tolerance — the cell is toggled whether it is currently live or dead.
+ * by perpendicular distance from the ray line, within twice the cell's mean
+ * circumradius — the cell is toggled whether it is currently live or dead.
  * @param {number} x - Viewport client X of the tap/click.
  * @param {number} y - Viewport client Y of the tap/click.
  */
@@ -675,8 +679,8 @@ function paintAt(x, y) {
       if (d2 < best) { best = d2; cellIndex = i; }
     }
     if (cellIndex < 0) return;
-    // Tolerance: only accept if the cell center is within 2× its circumradius
-    // (one cell diameter), preventing toggles on distant cells.
+    // Tolerance: only accept if the cell center is within 2× its mean
+    // circumradius (one cell diameter), preventing toggles on distant cells.
     const tol = 2 * cells[cellIndex].r;
     if (best > tol * tol) return;
   }
@@ -804,7 +808,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') last = performance.now();
 });
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  // clamp to [0, 0.05]: a non-monotonic rAF timestamp (e.g. right after the
+  // visibility re-baseline above) must not make dt negative — the acc
+  // remainder math assumes acc >= 0, and a negative acc would otherwise wrap
+  // to a phantom fractional step
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   // Advance the simulation before deciding whether to draw: a frame that
   // contains a generation step sets instancesDirty/sparkDirty and must render.
@@ -817,18 +825,17 @@ function frame(now) {
     // cannot start a catch-up spiral.
     acc = Math.max(0, acc - Math.floor(acc));
   }
-  // nothing changed since the last frame (paused or playing slower than the
-  // display, no spin, no camera move — drag/pinch/wheel/keyboard zoom set
-  // viewDirty) and the render from last frame is still on screen — skip the
-  // redraw so the app doesn't burn GPU/battery re-rendering a static frame.
-  // A pointer merely held still is no reason to render: sub-threshold moves
-  // neither orbit nor set viewDirty, real orbit moves set viewDirty (as do
-  // pinch and wheel), while a tap's paintAt leaves viewDirty alone and flags
-  // instancesDirty/sparkDirty instead — which this skip respects.
+  // idle-skip: nothing changed since the last rendered frame — paused or
+  // playing slower than the display refresh, no spin, no camera move, no
+  // stale HUD values — so skip the redraw instead of burning GPU/battery on a
+  // static frame. Auto-rotate also pauses while a pointer is down, so the
+  // sphere cannot drift under a gesture; a pointer merely held still is no
+  // reason to render (sub-threshold moves neither orbit nor set viewDirty,
+  // while real orbit moves, pinch, wheel, and keyboard zoom all set
+  // viewDirty; a tap's paintAt flags instancesDirty/sparkDirty instead — the
+  // skip respects all of them). The gen/pop clause catches a HUD that would
+  // otherwise stay stale while every flag is clean.
   const spinning = spinEl.checked && pointers.size === 0;
-  // idle-skip: skip redraw when the frame is clean so a static frame isn't
-  // re-rendered (burns GPU/battery). The final clause ensures we don't skip
-  // if the HUD values are already stale from the last render cycle.
   const idleSkip = !spinning && !instancesDirty && !sparkDirty
     && !viewDirty && gen === lastGen && pop === lastPop;
   if (idleSkip) {
