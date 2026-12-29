@@ -49,8 +49,9 @@ export function ruleMasks(rule) {
  * `cells` supplies `neighbors` per index. Ages clamp at MAX_AGE (so the
  * Uint16 never wraps newborn-bright) and reset to 0 on death — visually they
  * saturate at age 22 (main.js lerps newborn→mid by age 6, then mid→oldest
- * color by age 22), long before the MAX_AGE clamp matters; a click-seeded
- * live cell starts at age 1 (see main.js), newborns enter at age 1.
+ * color by age 22), long before the MAX_AGE clamp matters; seeded live cells
+ * (randomize and click-to-paint in main.js) start at age 1, and newborns
+ * enter at age 1.
  *
  * Counts are passed as bitmasks (see `ruleMasks` above) rather than the Sets
  * themselves: this loop runs per cell per generation, and `(mask >> cnt) & 1`

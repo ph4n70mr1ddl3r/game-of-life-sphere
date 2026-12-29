@@ -16,6 +16,8 @@
 //     orients ring-aligned without mirroring
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
 //   · non-integer / invalid frequencies are rejected
+//   · main.js / sim.js / geodesic.js / smoke.mjs parse under node --check and
+//     package.json's scripts point at real files
 //   · index.html stays consistent with main.js/sim.js (ids, rule presets +
 //     labels, resolution labels, initial slider labels, exactly-one-selected
 //     rules and resolutions, theme-color vs scene background, HISTORY_MAX vs
@@ -38,10 +40,11 @@
 //     tap-vs-drag slop gating (fixed 6px/10px slop, no cell-size scaling),
 //     wheel deltaMode normalization,
 //     composer MSAA target + startup resize sizing + guarded DPR sync,
+//     shared devicePixelRatio fallback + window-resize sparkline sizing,
 //     hint overlay click-through, context-loss notice pill, auxiliary-button
 //     pointer guard, paintAt sparkline endpoint sync, sparkline
 //     aria-describedby, boot dismissal gated on live context, boot error
-//     handler scoping, smoke-server traversal guard)
+//     handler scoping, smoke-server traversal guard + Chromium cache layouts)
 //   · sparkline canvas: fill under the line (stroke before close/fill) and the
 //     dynamic aria-label naming HISTORY_MAX, sim-state arrays re-allocated per
 //     rebuild (bare declaration, allocated to N in buildWorld)
@@ -541,8 +544,9 @@ test('main.js parses cleanly (node --check, as CI does)', () => {
 });
 
 test('main.js wires controls with addEventListener, never on* assignment', async () => {
-  // on* assignment silently fails in strict mode if a same-named readonly
-  // property exists on the element target; pin the listener form.
+  // addEventListener attaches without overwriting any existing handler; pin
+  // the listener form so on* assignment (which replaces a prior handler)
+  // cannot creep back in.
   const main = await readText('./main.js');
   assert.ok(!/\.(on(click|change|input|keydown))\s*=(?!=)/.test(main), 'no on* property assignment in main.js');
   for (const id of ['play', 'step', 'rand', 'clear', 'rule', 'speed', 'density', 'res']) {
@@ -871,7 +875,7 @@ test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)
   assert.ok(main.indexOf('group.updateMatrixWorld(true);') < main.indexOf('raycaster.intersectObjects'),
     'group refresh precedes the fast-path raycast (the fallback refresh alone is too late)');
   // a tap toggles the cell under the press point: the release point can sit
-  // over a neighbour when the press point is near a cell edge and the pointer
+  // over a neighbor when the press point is near a cell edge and the pointer
   // drifted within the tap slop
   assert.ok(main.includes('paintAt(downX, downY)'), 'endPointer paints the press point, not the release point');
   assert.ok(!main.includes('paintAt(e)'), 'no release-coordinate paintAt call');
@@ -936,8 +940,8 @@ test('frame loop: idle-skip, step banking guard, visibility re-baseline', async 
     're-baseline on return to visible');
 });
 
-test('sparkline lineWidth guards the collapsed-panel Infinity case', async () => {
-  // When the panel is collapsed clientWidth is 0 and width/0 is Infinity,
+test('sparkline lineWidth guards the zero-width canvas Infinity case', async () => {
+  // When the canvas has zero CSS width (clientWidth 0), width/0 is Infinity,
   // which canvas silently ignores — pin the fallback so the line width
   // never regresses to a broken value.
   const main = await readText('./main.js');
@@ -1063,6 +1067,17 @@ test('smoke test server confines files to the repo (separator-aware traversal ch
     'smoke server traversal guard is separator-aware');
   assert.ok(!/import \{[^}]*\bstat\b[^}]*\} from 'node:fs\/promises'/.test(smoke),
     'smoke.mjs has no unused fs/promises imports');
+});
+
+test('smoke Chromium cache fallback covers old and new Playwright layouts', async () => {
+  // Playwright's Linux full-Chromium build moved from chrome-linux/chrome to
+  // chrome-linux64/chrome; the cache walk must include both, or a machine
+  // with only the new full build (no headless shell) skips instead of running.
+  const smoke = await readText('./smoke.mjs');
+  assert.ok(smoke.includes("'chrome-linux/chrome'"), 'legacy chrome-linux layout kept');
+  assert.ok(smoke.includes("'chrome-linux64/chrome'"), 'new chrome-linux64 layout included');
+  assert.ok(smoke.includes("'chrome-headless-shell-linux64/chrome-headless-shell'"),
+    'headless-shell layout kept');
 });
 
 test('reseed/clear reset the step accumulator (no immediate ghost step)', async () => {

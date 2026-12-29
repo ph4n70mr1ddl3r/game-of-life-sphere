@@ -427,8 +427,9 @@ function drawSpark() {
   sctx.clearRect(0, 0, w, h);
   if (history.length < 1) return;
   // history is capped at HISTORY_MAX samples by step(), so it *is* the
-  // window — x maps the current sample count across the full width (the
-  // curve fills in as generations accumulate). A single sample (gen 0, just
+  // window — x maps the current sample count across the full width, so the
+  // curve stretches to fill the chart until the window is full (then each
+  // new sample shifts the fixed window left). A single sample (gen 0, just
   // seeded/cleared) draws as a flat line at its value instead of nothing —
   // handled by duplicating the lone point inline rather than allocating a
   // copy array.
@@ -448,7 +449,7 @@ function drawSpark() {
   }
   sctx.strokeStyle = '#6fd8ff';
   // scale by the backing-store ratio so the line stays 1.5 CSS px at any
-  // pixel ratio; when the panel is collapsed (clientWidth 0) this would be
+  // pixel ratio; a zero CSS width (clientWidth 0) would make the ratio
   // Infinity, which the canvas silently ignores — fall back to 1.5 instead
   const cw = spark.clientWidth;
   sctx.lineWidth = cw > 0 ? 1.5 * (spark.width / cw) : 1.5;
@@ -542,7 +543,7 @@ const endPointer = (e) => {
   if (pointers.size >= 2) pinchD = pinchDist();
   // Toggle the cell under the press point (downX/downY), not the release
   // point: sub-threshold drift still counts as a tap, and the release point
-  // could sit over a neighbour once the pointer crossed a cell edge.
+  // could sit over a neighbor once the pointer crossed a cell edge.
   if (pointers.size === 0 && !dragged) paintAt(downX, downY);
 };
 el.addEventListener('pointerup', endPointer);
@@ -695,10 +696,10 @@ function paintAt(x, y) {
 }
 
 // ---------------- UI wiring ----------------
-// addEventListener throughout: assigning an `on*` property can silently drop
-// the handler in strict mode if a same-named readonly property exists (e.g. a
-// `speed` global from an id'd element — see the named-globals note above the
-// simulation state), whereas addEventListener always registers the listener.
+// addEventListener throughout: it attaches the handler without overwriting
+// any other listener on the same event, and keeps every control wired by an
+// explicit element reference (see the named-globals note above the simulation
+// state for the bare-identifier hazard this module avoids).
 // After a *mouse* click, return focus to <body>: a clicked button otherwise
 // keeps focus, and the keydown handler below skips BUTTON targets — s/r/→
 // would silently do nothing until the user notices and clicks elsewhere

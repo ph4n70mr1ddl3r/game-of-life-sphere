@@ -26,9 +26,10 @@ bloom post-processing modules it needs (`EffectComposer`, `RenderPass`,
 `UnrealBloomPass`, `OutputPass` and their shaders), unmodified — so no network
 access is needed at runtime. Its MIT license is in `vendor/LICENSE.md`.
 To upgrade, replace `vendor/three.module.js` and `vendor/jsm/` with the new
-release's files and re-check that every `three/addons/` import in `main.js`
+release's files, re-check that every `three/addons/` import in `main.js`
 still resolves (the bloom chain pulls in `Pass`, `ShaderPass`, `MaskPass`
-and the `Copy`/`LuminosityHighPass`/`Output` shaders). Rendering is capped
+and the `Copy`/`LuminosityHighPass`/`Output` shaders), and update the
+SHA-256 pin in `test.mjs`'s vendored-files test. Rendering is capped
 at 2× device pixel ratio, so HiDPI displays stay sharp without unbounded
 GPU load.
 
@@ -41,7 +42,7 @@ GPU load.
 - **space** play/pause · **s / →** single step · **r** reseed · **c** clear · **+ / −** zoom
   (shortcuts are suspended while a panel control has focus — e.g. after Tab, or after clicking
   a select or slider — so Space/arrow keys go to that control; mouse-clicked buttons hand
-  focus straight back; zoom keys apply only while the 3D view itself is focused)
+  focus back to the page body; zoom keys apply only while the 3D view itself is focused)
 - Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
   (1–60 steps/s); seed density (2–60%, applied on Reseed); sphere resolution
   (162–4002 cells, rebuilding reseeds); and an auto-rotate toggle (on by

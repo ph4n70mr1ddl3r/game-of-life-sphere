@@ -33,7 +33,10 @@ async function loadPlaywright() {
   try { candidates.push(join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), 'playwright-core')); } catch { /* npm missing */ }
   for (const c of candidates) {
     try {
-      const p = c.endsWith('playwright-core') ? c : join(c, 'playwright-core');
+      // tolerate a trailing separator on PW_DIR, and accept either the
+      // package directory itself or the node_modules directory holding it
+      const dir = c.replace(/[\\/]+$/, '');
+      const p = dir.endsWith('playwright-core') ? dir : join(dir, 'playwright-core');
       // index.mjs is the ESM entry (named `chromium` export); index.js is CJS
       // whose namespace hides it — prefer .mjs, fall back to unwrapping .js.
       for (const entry of ['index.mjs', 'index.js']) {
@@ -62,7 +65,15 @@ function findChromium() {
   const base = join(process.env.HOME || '', '.cache/ms-playwright');
   try {
     for (const d of readdirSync(base).sort().reverse()) {
-      for (const rel of ['chrome-linux/headless_shell', 'chrome-linux/chrome', 'chrome-headless-shell-linux64/chrome-headless-shell']) {
+      // layouts across Playwright revisions: old headless shell, new
+      // headless shell, old full Chromium (chrome-linux), new full Chromium
+      // (chrome-linux64)
+      for (const rel of [
+        'chrome-linux/headless_shell',
+        'chrome-headless-shell-linux64/chrome-headless-shell',
+        'chrome-linux/chrome',
+        'chrome-linux64/chrome',
+      ]) {
         const p = join(base, d, rel);
         if (existsSync(p)) return p;
       }
@@ -217,6 +228,29 @@ try {
   await wait(300);
   ok("'c' clears (pop and gen zero)", (await num('pop')) === 0 && (await num('gen')) === 0, `pop=${await num('pop')} gen=${await num('gen')}`);
 
+  // mouse-clicked panel buttons hand focus back to <body>: Play/Pause toggles
+  // the run state and blurs, so the step shortcut keeps working afterwards
+  // (keyboard activation, detail === 0, keeps focus instead)
+  const gBeforePlay = await num('gen');
+  await page.click('#play');
+  await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) > g,
+    gBeforePlay, { timeout: 5000 }).catch(() => {});
+  ok('Play button resumes and hands focus back to <body>',
+    (await txt('play')) === 'Pause' &&
+    (await num('gen')) > gBeforePlay &&
+    await page.evaluate(() => document.activeElement === document.body));
+  await page.click('#play');
+  ok('Pause button shows Play and hands focus back to <body>',
+    (await txt('play')) === 'Play' &&
+    await page.evaluate(() => document.activeElement === document.body));
+  const gPaused = await num('gen');
+  await wait(300);
+  ok('paused state holds after the button click', (await num('gen')) === gPaused);
+  await page.keyboard.press('s');
+  await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) === g + 1,
+    gPaused, { timeout: 5000 }).catch(() => {});
+  ok("'s' still steps after a mouse-clicked button blurred", (await num('gen')) === gPaused + 1);
+
   // Resolution change updates the cell-count label
   await page.selectOption('#res', '4');
   await wait(600);
@@ -289,11 +323,13 @@ try {
   if (!ctxLost) {
     console.log('SKIP  context-loss checks (WEBGL_lose_context unavailable)');
   } else {
-    await wait(300);
+    await page.waitForFunction(() => document.getElementById('ctxnotice').classList.contains('show'),
+      null, { timeout: 5000 }).catch(() => {});
     ok('context loss shows the notice pill',
       await page.evaluate(() => document.getElementById('ctxnotice').classList.contains('show')));
     await page.evaluate(() => window.__loseCtx.restoreContext());
-    await wait(600);
+    await page.waitForFunction(() => !document.getElementById('ctxnotice').classList.contains('show'),
+      null, { timeout: 10000 }).catch(() => {});
     ok('context restore hides the pill',
       await page.evaluate(() => !document.getElementById('ctxnotice').classList.contains('show')));
     await page.mouse.click(620, 350); // focus canvas (also toggles a cell)
@@ -301,7 +337,8 @@ try {
     await wait(200);
     const gRestore = await num('gen');
     await page.keyboard.press('s');
-    await wait(250);
+    await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) === g + 1,
+      gRestore, { timeout: 5000 }).catch(() => {});
     ok('stepping works after context restore', (await num('gen')) === gRestore + 1);
   }
 
@@ -312,7 +349,8 @@ try {
   const ctx2 = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 700, height: 540 } });
   const page2 = await ctx2.newPage();
   await page2.goto(url, { waitUntil: 'networkidle' });
-  await wait(800);
+  await page2.waitForFunction(() => document.getElementById('spin')?.checked === false,
+    null, { timeout: 10000 }).catch(() => {});
   ok('prefers-reduced-motion unchecks auto-rotate', await page2.evaluate(() => document.getElementById('spin').checked === false));
   await ctx2.close();
 } finally {
