@@ -19,9 +19,10 @@ renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
-// Tabbable so keyboard users can land focus here and use the shortcuts —
-// without it, Tab stops only on the panel controls and the global keydown
-// handler skips those, leaving keyboard-only users with no play/pause at all.
+// Tabbable so keyboard users can focus the view and use its shortcuts —
+// without it, Tab only lands on the panel controls, whose focused state
+// suspends the global keydown shortcuts (and keyboard zoom would be
+// unreachable, since the panel has no zoom control).
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
 renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, S or Right Arrow to step, R to reseed, C to clear, + or - to zoom while this view is focused.');
@@ -110,13 +111,13 @@ let instancesDirty = true, sparkDirty = true, viewDirty = true;
 let contextLost = false;
 
 // WebGL context loss (GPU reset, driver restart, too many live contexts):
-// three.js prevents the default on lose (allowing restore) and re-inits on
-// restored, but nothing tells the user the view froze, and after restore the
-// paused idle-skip could leave a stale framebuffer on screen. Flag both
-// re-upload paths (instance colors + a full view repaint) and surface a
-// message for as long as the overlay still exists (pre-first-frame), plus
-// on the context-loss pill (#ctxnotice) afterwards — otherwise a post-boot
-// freeze is silent. Pinned in test.mjs.
+// three.js prevents the default on lose (allowing restore) and re-inits its
+// GL context on restored, but nothing tells the user the view froze, and
+// after restore the paused idle-skip could leave a stale/blank frame on
+// screen. Flag the re-uploads (instance matrices/colors + a full view
+// repaint) and surface a message for as long as the overlay still exists
+// (pre-first-frame), plus on the context-loss pill (#ctxnotice) afterwards —
+// otherwise a post-boot freeze is silent. Pinned in test.mjs.
 renderer.domElement.addEventListener('webglcontextlost', () => {
   contextLost = true;
   showBootMessage('graphics context lost — waiting for the GPU to recover…');
@@ -124,8 +125,10 @@ renderer.domElement.addEventListener('webglcontextlost', () => {
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   contextLost = false;
-  // instance matrices are written once in buildWorld; after a GPU reset the
-  // renderer must re-upload them too, not just the colors/spark/view.
+  // three's restore re-inits its GL caches, so CPU-side buffers re-upload on
+  // the next render; flag the instance matrices explicitly too (they are
+  // written once in buildWorld and never touched again) alongside the
+  // colors/spark/view flags so the restored frame is rebuilt either way.
   for (const mesh of [hexMesh, pentMesh]) {
     if (mesh) mesh.instanceMatrix.needsUpdate = true;
   }
@@ -469,10 +472,10 @@ const pointers = new Map();
 let downX = 0, downY = 0, dragged = false, pinchD = 0;
 const el = renderer.domElement;
 // touch-action:none for this canvas lives in index.html's stylesheet (see
-// the canvas#gl rule there) — it must apply from first paint, before this
-// module runs, or an early touch can be claimed by the browser as a scroll.
-// Deliberately not re-set here via el.style: the stylesheet already covers
-// it, and a second write only invites the two to drift apart.
+// the canvas#gl rule there) — the id is set before the element is appended,
+// so the rule applies the moment the canvas enters the DOM. Deliberately
+// not re-set here via el.style: the stylesheet is the single source of
+// truth, and a second write only invites the two to drift apart.
 
 // distance between the first two tracked pointers (pinch zoom); avoids
 // allocating an array of all pointers on every move event
@@ -523,13 +526,20 @@ el.addEventListener('pointermove', (e) => {
     // sub-threshold jitter would move the sphere under a tap and force a
     // repaint while paused.
     if (dragged) {
+      const prevTheta = theta, prevPhi = phi;
       theta -= dx * 0.005;
       phi = Math.max(0.15, Math.min(Math.PI - 0.15, phi - dy * 0.005));
-      viewDirty = true; // orbit moved the camera: the idle-skip must not swallow it
+      // only flag a repaint when the pose actually changed: zero-delta moves
+      // and phi clamped at a pole must not defeat the paused idle-skip
+      if (theta !== prevTheta || phi !== prevPhi) viewDirty = true;
     }
   } else if (pointers.size === 2) {
     const d = pinchDist();
-    if (d > 0 && pinchD > 0) { dist = clampDist(dist * pinchD / d); viewDirty = true; }
+    if (d > 0 && pinchD > 0) {
+      const next = clampDist(dist * pinchD / d);
+      // at a zoom bound the pinch changes nothing: do not force a repaint
+      if (next !== dist) { dist = next; viewDirty = true; }
+    }
     pinchD = d;
   }
 });
@@ -569,8 +579,11 @@ el.addEventListener('wheel', (e) => {
   // wheel, ~3/notch), or pages — normalize to pixels so one notch zooms
   // alike everywhere instead of ~40x slower in line mode
   const dyPx = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
-  dist = clampDist(dist * Math.exp(dyPx * 0.0012));
-  viewDirty = true; // zoom moved the camera: the idle-skip must not swallow it
+  // a horizontal wheel scroll (deltaY 0) or a zoom clamped at its bounds
+  // changes nothing — flag viewDirty only for a real zoom change, so the
+  // paused idle-skip still holds
+  const next = clampDist(dist * Math.exp(dyPx * 0.0012));
+  if (next !== dist) { dist = next; viewDirty = true; }
 }, { passive: false });
 
 /**
@@ -745,8 +758,9 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
   else if ((e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') && e.target === el) {
-    dist = clampDist(dist * (e.key === '-' || e.key === '_' ? 1 / 0.88 : 0.88));
-    viewDirty = true; // keyboard zoom moved the camera: the idle-skip must not swallow it
+    const next = clampDist(dist * (e.key === '-' || e.key === '_' ? 1 / 0.88 : 0.88));
+    // at a zoom bound the key changes nothing: do not force a repaint
+    if (next !== dist) { dist = next; viewDirty = true; }
   }
   else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();
   else if (e.key === 'r' || e.key === 'R') randomize();

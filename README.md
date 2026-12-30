@@ -78,3 +78,9 @@ if that preference is enabled mid-session.
 - `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules, markup consistency)
 - `smoke.mjs` — opt-in headless-browser interaction checks (`npm run smoke`; skips cleanly without playwright-core/Chromium)
 - `vendor/` — three.js r170 modules + bloom addons (MIT license in `vendor/LICENSE.md`)
+- `LICENSE` — MIT license for the project
+
+## License
+
+MIT — see [`LICENSE`](./LICENSE). The vendored three.js files carry their own
+MIT license in [`vendor/LICENSE.md`](./vendor/LICENSE.md).

@@ -1,10 +1,11 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
 // this script exercises the real interaction paths (pause/step/reseed keys and
-// panel buttons, cell clicks inside/outside the sphere, short and long orbit
-// drags, canvas focus, sparkline render, max resolution, reseed-on-rebuild,
-// resize-while-paused, context loss/restore, reduced motion startup + live
-// change) in a headless Chromium. It needs
+// panel buttons, shortcut gating while a panel control has focus, cell clicks
+// inside/outside the sphere, short and long orbit drags, canvas focus,
+// sparkline render, max resolution, reseed-on-rebuild, resize-while-paused,
+// context loss/restore, reduced motion startup + live change, and page-error
+// cleanliness in both contexts) in a headless Chromium. It needs
 // playwright-core + a Chromium binary — neither is a project dependency
 // (npm test stays dependency-free) — so resolve them from
 // the environment and SKIP cleanly (exit 0) when absent:
@@ -161,6 +162,15 @@ try {
   ok('Space pauses (gen frozen)', (await num('gen')) === gp, `gen=${gp}`);
   ok('play button shows Play while paused', (await txt('play')) === 'Play');
 
+  // shortcuts are suspended while a panel control has focus (documented):
+  // with the speed slider focused, 's' must not step; blurring restores it
+  await page.focus('#speed');
+  await page.keyboard.press('s');
+  await wait(200);
+  ok("panel-control focus suspends shortcuts ('s' does not step)",
+    (await num('gen')) === gp, `gen=${await num('gen')}`);
+  await page.evaluate(() => document.activeElement?.blur());
+
   // step keys advance exactly one generation while paused
   await page.keyboard.press('s');
   await wait(250);
@@ -270,19 +280,22 @@ try {
   // Resolution change updates the cell-count label, reseeds at gen 0, and
   // preserves the pause state (play/pause is the user's, not the rebuild's)
   await page.selectOption('#res', '4');
-  await wait(600);
+  await page.waitForFunction(() => document.getElementById('cellcount').textContent.startsWith('162 cells'),
+    null, { timeout: 5000 }).catch(() => {});
   const cc = await txt('cellcount');
   ok('resolution 4 shows 162 cells', cc.startsWith('162 cells'), cc);
   ok('resolution change reseeds at gen 0 and keeps the pause state',
     (await num('gen')) === 0 && (await num('pop')) > 0 && (await txt('play')) === 'Play',
     `gen=${await num('gen')} pop=${await num('pop')} play=${await txt('play')}`);
   await page.selectOption('#res', '6');
-  await wait(600);
+  await page.waitForFunction(() => document.getElementById('cellcount').textContent.startsWith('362 cells'),
+    null, { timeout: 5000 }).catch(() => {});
   ok('resolution 6 shows 362 cells', (await txt('cellcount')).startsWith('362 cells'));
 
   // densest preset: label + hit-testing still toggle exactly one cell
   await page.selectOption('#res', '20');
-  await wait(800);
+  await page.waitForFunction(() => document.getElementById('cellcount').textContent.startsWith('4002 cells'),
+    null, { timeout: 5000 }).catch(() => {});
   const cc20 = await txt('cellcount');
   ok('resolution 20 shows 4002 cells', cc20.startsWith('4002 cells'), cc20);
   const pop20 = await num('pop');
@@ -294,12 +307,14 @@ try {
   const pop20b = await num('pop');
   ok('click toggles one cell at resolution 20', Math.abs(pop20b - pop20) === 1, `${pop20} -> ${pop20b}`);
   await page.selectOption('#res', '6');
-  await wait(600);
+  await page.waitForFunction(() => document.getElementById('cellcount').textContent.startsWith('362 cells'),
+    null, { timeout: 5000 }).catch(() => {});
 
   // Rule change + stepping still work
   await page.selectOption('#rule', 'B3/S23');
   await page.keyboard.press('ArrowRight');
-  await wait(250);
+  await page.waitForFunction(() => Number(document.getElementById('gen').textContent) >= 1,
+    null, { timeout: 5000 }).catch(() => {});
   ok('rule change keeps stepping (gen advances)', (await num('gen')) >= 1, `gen=${await num('gen')}`);
 
   // Sliders sync their labels
@@ -375,10 +390,18 @@ try {
   // reduced motion unchecks auto-rotate at startup
   const ctx2 = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 700, height: 540 } });
   const page2 = await ctx2.newPage();
+  const errors2 = [];
+  page2.on('pageerror', (e) => errors2.push(e.message.slice(0, 200)));
+  page2.on('console', (m) => { if (m.type() === 'error') errors2.push(m.text().slice(0, 200)); });
   await page2.goto(url, { waitUntil: 'networkidle' });
+  await page2.waitForFunction(() => !document.getElementById('boot'),
+    null, { timeout: 10000 }).catch(() => {});
   await page2.waitForFunction(() => document.getElementById('spin')?.checked === false,
     null, { timeout: 10000 }).catch(() => {});
   ok('prefers-reduced-motion unchecks auto-rotate', await page2.evaluate(() => document.getElementById('spin').checked === false));
+  ok('reduced-motion startup dismisses the boot overlay and logs no errors',
+    await page2.evaluate(() => !document.getElementById('boot')) && errors2.length === 0,
+    errors2.join(' | '));
   await ctx2.close();
 } finally {
   if (browser) await browser.close().catch(() => {});

@@ -24,7 +24,7 @@
 //     theme-color vs scene background, HISTORY_MAX vs
 //     README, capture-phase boot error handler, mouse-click blur,
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
-//     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
+//     seam-shell ordering + stylesheet touch-action, tabbable WebGL canvas
 //     + its focus ring + pointerdown focus, FIT_R_FRAC/FIT_MARGIN fit caps,
 //     vendored-addon import closure, shared-material disposal, paintAt
 //     front-facing guards (geometry-local face.normal lifted through the
@@ -39,7 +39,8 @@
 //     clamp + visibility guard,
 //     sparkline width guard,
 //     tap-vs-drag slop gating (fixed 6px/10px slop, no cell-size scaling),
-//     wheel deltaMode normalization,
+//     wheel deltaMode normalization, camera gestures only flag viewDirty when
+//     the pose actually changes (zero delta / clamp bounds do not repaint),
 //     composer MSAA target + startup resize sizing + guarded DPR sync,
 //     shared devicePixelRatio fallback + window-resize sparkline sizing,
 //     hint overlay click-through, context-loss notice pill, auxiliary-button
@@ -658,10 +659,11 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
   assert.ok(Number(occ[1]) < Number(seam[1]) && Number(seam[1]) < 1,
     `occluder ${occ[1]} < seams ${seam[1]} < cell plane 1`);
   assert.ok(main.includes('1e7'), 'seam keys quantized at 1e7 (see header note)');
-  // touch-action:none must also live in the stylesheet so it applies before
-  // main.js runs; the sparkline canvas keeps the default (auto) behavior.
+  // touch-action:none lives in the stylesheet (never el.style) so CSS is the
+  // single source of truth and applies the moment main.js appends the id'd
+  // canvas; the sparkline canvas keeps the default (auto) behavior.
   assert.ok(/canvas#gl \{ touch-action:none/.test(html),
-    'stylesheet touch-action:none on the WebGL canvas (pre-module)');
+    'stylesheet touch-action:none on the WebGL canvas (single source of truth)');
   assert.ok(!/canvas \{[^}]*touch-action/.test(html),
     'bare canvas rule carries no touch-action (only #gl owns gestures; #spark keeps auto)');
   assert.ok(/canvas#spark \{ touch-action:auto/.test(html),
@@ -671,7 +673,8 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
 test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reachable)', async () => {
   // Without tabIndex the canvas is unreachable by keyboard: Tab lands only
   // on panel controls, and the global keydown handler skips focused
-  // controls — so Space/s/r/→ would be dead for keyboard-only users.
+  // controls — so the view's shortcuts (notably +/- zoom, which has no panel
+  // equivalent) would be unreachable for keyboard-only users.
   const main = await readText('./main.js');
   assert.ok(main.includes('.tabIndex = 0'), 'canvas made tabbable');
   assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
@@ -839,9 +842,10 @@ test('devicePixelRatio fallback is consistent across renderer, composer target, 
 
 test('WebGL context loss surfaces and recovers (lost message, restored repaint)', async () => {
   // Without these listeners a GPU reset freezes the view silently, and after
-  // restore the paused idle-skip can leave the stale framebuffer on screen.
-  // three.js prevents the default on lose (allowing restore) and re-inits —
-  // the app must repaint + re-upload and tell the user while it lasts.
+  // restore the paused idle-skip can leave a stale/blank frame on screen.
+  // three.js prevents the default on lose (allowing restore) and re-inits its
+  // GL context; the app must still flag a repaint + re-upload and tell the
+  // user while it lasts.
   const main = await readText('./main.js');
   assert.ok(main.includes("addEventListener('webglcontextlost'"), 'context-lost listener present');
   assert.ok(main.includes('showBootMessage('), 'context loss surfaces a boot-overlay message');
@@ -849,7 +853,7 @@ test('WebGL context loss surfaces and recovers (lost message, restored repaint)'
   assert.ok(/instancesDirty = true; viewDirty = true; sparkDirty = true;/.test(main),
     'restore flags re-upload + repaint');
   assert.ok(main.includes('mesh.instanceMatrix.needsUpdate = true;'),
-    'restore re-uploads instance matrices (written once in buildWorld, lost on GPU reset)');
+    'restore explicitly flags the one-time instance matrices for re-upload');
   // While lost, render() early-returns and draws nothing — the boot overlay
   // must survive until a restored frame actually draws, or a startup GPU
   // reset leaves a blank canvas with the overlay (and its message) gone.
@@ -1015,6 +1019,23 @@ test('wheel zoom normalizes deltaMode and shares pinch bounds', async () => {
     'pinch re-baselined when a finger lifts (no zoom jump)');
 });
 
+test('camera gestures flag viewDirty only when the pose actually changes', async () => {
+  // The idle-skip treats viewDirty as "the camera moved"; flagging it
+  // unconditionally would defeat the skip while paused on a zero-delta
+  // pointer/wheel event, a horizontal wheel scroll, or a zoom/pole clamp
+  // bound where nothing changed.
+  const main = await readText('./main.js');
+  assert.equal((main.match(/if \(next !== dist\) \{ dist = next; viewDirty = true; \}/g) || []).length, 3,
+    'pinch, wheel, and keyboard zoom repaint only when dist changed');
+  assert.ok(main.includes('if (theta !== prevTheta || phi !== prevPhi) viewDirty = true;'),
+    'orbit repaints only when theta or phi changed');
+  const gestures = main.slice(main.indexOf("el.addEventListener('pointermove'"),
+    main.indexOf('// ---------------- click-to-paint cells'));
+  assert.ok(gestures.length > 0, 'sanity: gesture-handler slice found');
+  assert.ok(!/^\s*viewDirty = true;/m.test(gestures),
+    'no unconditional viewDirty assignment left in the gesture handlers');
+});
+
 test('hint and context-loss pill are click-through (canvas corner stays interactive)', async () => {
   // .hint overlays the canvas corner; without pointer-events:none an orbit
   // drag or cell tap starting there hits the hint div instead of main.js.
@@ -1080,7 +1101,7 @@ test('keyboard +/- zooms only while the 3D view is focused', async () => {
   assert.ok(main.includes("e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_'"),
     'zoom keys accept both shifted and unshifted variants');
   assert.ok(main.includes('&& e.target === el)'), 'zoom gated to the focused WebGL canvas');
-  assert.ok(main.includes('dist = clampDist(dist * ('), 'zoom reuses the shared clampDist bounds');
+  assert.ok(main.includes('const next = clampDist(dist * ('), 'zoom reuses the shared clampDist bounds');
   assert.ok(html.includes("+/- zoom (view focused)"), 'visible hint documents keyboard zoom');
   assert.ok(main.includes('+ or - to zoom'), 'canvas aria-label documents keyboard zoom');
 });
