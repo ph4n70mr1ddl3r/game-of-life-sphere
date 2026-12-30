@@ -53,10 +53,9 @@ export function ruleMasks(rule) {
  * (randomize and click-to-paint in main.js) start at age 1, and newborns
  * enter at age 1.
  *
- * Counts are passed as bitmasks (see `ruleMasks` above) rather than the Sets
- * themselves: this loop runs per cell per generation, and `(mask >> cnt) & 1`
- * avoids a Set lookup per cell. main.js caches the masks in `ruleB`/`ruleS`
- * and rebuilds them when the preset changes.
+ * Counts are passed as bitmasks (see `ruleMasks` above) rather than Sets —
+ * `(mask >> cnt) & 1` is the per-cell test. main.js caches the masks in
+ * `ruleB`/`ruleS` and rebuilds them when the preset changes.
  *
  * @param {Array<{neighbors: number[]}>} cells - Cell description objects, each
  *   having a `neighbors` array of indices of adjacent cells.

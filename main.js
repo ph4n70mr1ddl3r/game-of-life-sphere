@@ -81,11 +81,11 @@ composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight),
 composer.addPass(new OutputPass());
 
 // ---------------- simulation state ----------------
-// This file is an ES module, so every `let`/`const` below is module-scoped and
-// never collides with the window named-access globals the id'd elements in
-// index.html create (a classic script's `let speed` would shadow #speed's
-// global cleanly too — but an undeclared `speed = …` anywhere would silently
-// write to that global instead. Keep bare id-named assignments out.)
+// This file is an ES module, so every `let`/`const` below is module-scoped:
+// module bindings like `pop` shadow the window named-access globals the id'd
+// elements in index.html create rather than colliding with them. Keep DOM
+// access explicit via $()/the cached consts — an unqualified id-named
+// reference with no module binding would silently resolve to the element.
 let cells = [], N = 0;
 let hexMesh = null, pentMesh = null, linesObj = null, occluder = null;
 let hexIds = [], pentIds = [];
@@ -148,9 +148,7 @@ let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fract
 // change after buildWorld, so they are written exactly once there.
 // The sparkline redraw is likewise deferred to the next frame (sparkDirty,
 // cleared by drawSpark itself), so a burst of steps within one frame
-// redraws it once, not once per step. (The flags themselves are declared
-// above the context listeners — see bootPresent — so an early GPU reset can
-// assign them without a temporal-dead-zone error.)
+// redraws it once, not once per step.
 
 // bitmasks mirror the parsed rule's B/S counts for the stepper's hot loop
 // (see sim.js stepGeneration); only the masks are kept — nothing reads the
@@ -541,6 +539,7 @@ const endPointer = (e) => {
   // fingers remain: re-baseline the pinch distance on the survivors, else
   // the next move ratios against a stale pair and the zoom jumps
   if (pointers.size >= 2) pinchD = pinchDist();
+  else if (pointers.size === 0) pinchD = 0;
   // Toggle the cell under the press point (downX/downY), not the release
   // point: sub-threshold drift still counts as a tap, and the release point
   // could sit over a neighbor once the pointer crossed a cell edge.
@@ -597,18 +596,21 @@ const ndc = new THREE.Vector2();
  */
 function paintAt(x, y) {
   // The click may land before the next frame renders a drag/zoom: never
-  // raycast a stale pose. updateCamera() only sets position +
-  // matrixWorldNeedsUpdate; setFromCamera reads camera.matrixWorld directly,
-  // so refresh it or the ray uses last frame's pose.
+  // raycast a stale pose. updateCamera() moves the camera and re-aims it via
+  // lookAt, but lookAt calls updateWorldMatrix *before* writing the new
+  // quaternion (Object3D.lookAt), so camera.matrixWorld still carries the
+  // previous orientation; setFromCamera reads matrixWorld to unproject the
+  // ray, so refresh it or the ray direction comes from the old pose.
   updateCamera();
   camera.updateMatrixWorld();
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // Raycaster.setFromCamera normalizes ray.direction (three r170); the
   // fallback's perpendicular-distance math below relies on |D| = 1.
-  // The meshes' matrixWorld are stale from auto-rotate: force-propagate
-  // group→meshes once per click so both the fast path and the fallback
-  // test the rendered pose.
+  // Raycasting reads matrixWorld and never refreshes it, so force-propagate
+  // group→meshes once per click: freshly rebuilt meshes from a resolution
+  // change have identity matrixWorld until a frame renders, and the group may
+  // be rotated by auto-rotate — both paths must test the current pose.
   group.updateMatrixWorld(true);
   // Fast path: an exact hit on a drawn cell. The occluder is NOT in the
   // raycast list, so a click aimed at a seam or gap misses and falls to the

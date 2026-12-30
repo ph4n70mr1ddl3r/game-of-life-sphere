@@ -131,7 +131,8 @@ export function buildGoldbergCells(freq) {
     if (up_x < up_y && up_x < up_z) up = [1, 0, 0];
     else if (up_y < up_z) up = [0, 1, 0];
     else up = [0, 0, 1];
-    let u = sub(up, [nv[0] * dot(up, nv), nv[1] * dot(up, nv), nv[2] * dot(up, nv)]);
+    const du = dot(up, nv);
+    let u = sub(up, [nv[0] * du, nv[1] * du, nv[2] * du]);
     u = norm(u);
     const w = cross(nv, u);
     const poly = incident[v]
@@ -146,7 +147,8 @@ export function buildGoldbergCells(freq) {
     // spherical cell becomes a straight-sided polygon in (u, w) and planar
     // containment is exact. u points at ring corner 0 and the polygon is drawn
     // with corner k at angle k·2π/n from u, so it is rotated to match the cell.
-    const u0 = norm(sub(poly[0], center.map((x) => x * dot(poly[0], center))));
+    const d0 = dot(poly[0], center);
+    const u0 = norm(sub(poly[0], [center[0] * d0, center[1] * d0, center[2] * d0]));
     const w0 = cross(center, u0);
     const ring = poly.map((p) => { const k = 1 / dot(p, center); return [dot(p, u0) * k, dot(p, w0) * k]; });
     const radiusAt = (theta) => {

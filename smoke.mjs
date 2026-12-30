@@ -1,9 +1,10 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
-// this script exercises the real interaction paths (pause/step/reseed keys,
-// cell clicks inside/outside the sphere, short and long orbit drags, canvas
-// focus, sparkline render, max resolution, resize-while-paused, context
-// loss/restore, reduced motion) in a headless Chromium. It needs
+// this script exercises the real interaction paths (pause/step/reseed keys and
+// panel buttons, cell clicks inside/outside the sphere, short and long orbit
+// drags, canvas focus, sparkline render, max resolution, reseed-on-rebuild,
+// resize-while-paused, context loss/restore, reduced motion startup + live
+// change) in a headless Chromium. It needs
 // playwright-core + a Chromium binary — neither is a project dependency
 // (npm test stays dependency-free) — so resolve them from
 // the environment and SKIP cleanly (exit 0) when absent:
@@ -168,6 +169,15 @@ try {
   await wait(250);
   ok("'→' steps exactly one generation while paused", (await num('gen')) === gp + 2);
 
+  // the Step button mirrors the shortcut and hands focus back to <body>
+  const gStepBtn = await num('gen');
+  await page.click('#step');
+  await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) === g + 1,
+    gStepBtn, { timeout: 5000 }).catch(() => {});
+  ok('Step button steps one generation and returns focus to <body>',
+    (await num('gen')) === gStepBtn + 1 &&
+    await page.evaluate(() => document.activeElement === document.body));
+
   // cell click toggles exactly one cell (pop ±1)
   const popBefore = await num('pop');
   await page.mouse.click(620, 350);
@@ -228,6 +238,12 @@ try {
   await wait(300);
   ok("'c' clears (pop and gen zero)", (await num('pop')) === 0 && (await num('gen')) === 0, `pop=${await num('pop')} gen=${await num('gen')}`);
 
+  // the Reseed button mirrors the r shortcut
+  await page.click('#rand');
+  await wait(300);
+  ok('Reseed button repopulates at gen 0',
+    (await num('pop')) > 0 && (await num('gen')) === 0, `gen=${await num('gen')} pop=${await num('pop')}`);
+
   // mouse-clicked panel buttons hand focus back to <body>: Play/Pause toggles
   // the run state and blurs, so the step shortcut keeps working afterwards
   // (keyboard activation, detail === 0, keeps focus instead)
@@ -251,15 +267,18 @@ try {
     gPaused, { timeout: 5000 }).catch(() => {});
   ok("'s' still steps after a mouse-clicked button blurred", (await num('gen')) === gPaused + 1);
 
-  // Resolution change updates the cell-count label
+  // Resolution change updates the cell-count label, reseeds at gen 0, and
+  // preserves the pause state (play/pause is the user's, not the rebuild's)
   await page.selectOption('#res', '4');
   await wait(600);
   const cc = await txt('cellcount');
   ok('resolution 4 shows 162 cells', cc.startsWith('162 cells'), cc);
+  ok('resolution change reseeds at gen 0 and keeps the pause state',
+    (await num('gen')) === 0 && (await num('pop')) > 0 && (await txt('play')) === 'Play',
+    `gen=${await num('gen')} pop=${await num('pop')} play=${await txt('play')}`);
   await page.selectOption('#res', '6');
   await wait(600);
   ok('resolution 6 shows 362 cells', (await txt('cellcount')).startsWith('362 cells'));
-  // note: reseed-on-rebuild leaves gen 0; app still paused (play state preserved)
 
   // densest preset: label + hit-testing still toggle exactly one cell
   await page.selectOption('#res', '20');
@@ -341,6 +360,14 @@ try {
       gRestore, { timeout: 5000 }).catch(() => {});
     ok('stepping works after context restore', (await num('gen')) === gRestore + 1);
   }
+
+  // enabling reduced motion mid-session unchecks auto-rotate live (the
+  // startup path is covered in the second context below)
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => document.getElementById('spin')?.checked === false,
+    null, { timeout: 5000 }).catch(() => {});
+  ok('mid-session reduced-motion change unchecks auto-rotate',
+    await page.evaluate(() => document.getElementById('spin').checked === false));
 
   ok('zero page/console errors throughout', errors.length === 0, errors.join(' | '));
   await ctx.close();

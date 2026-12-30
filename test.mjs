@@ -19,8 +19,9 @@
 //   · main.js / sim.js / geodesic.js / smoke.mjs parse under node --check and
 //     package.json's scripts point at real files
 //   · index.html stays consistent with main.js/sim.js (ids, rule presets +
-//     labels, resolution labels, initial slider labels, exactly-one-selected
-//     rules and resolutions, theme-color vs scene background, HISTORY_MAX vs
+//     labels, resolution labels, initial slider labels + slider/resolution
+//     ranges vs README, exactly-one-selected rules and resolutions,
+//     theme-color vs scene background, HISTORY_MAX vs
 //     README, capture-phase boot error handler, mouse-click blur,
 //     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + pre-module touch-action, tabbable WebGL canvas
@@ -505,6 +506,32 @@ test('initial slider labels match their values (markup is the source of truth)',
   assert.equal(densLabel[1], `${dens[1]}%`);
 });
 
+test('slider and resolution ranges match the README', async () => {
+  // The README states the panel ranges in prose while index.html carries the
+  // real min/max; drift means the docs lie (and MAX_STEPS_PER_FRAME's comment
+  // assumes stepsPerSec <= 60), so pin the three ranges pairwise. The README
+  // wraps these phrases across lines, so compare against whitespace-flattened
+  // text.
+  const [html, readme] = await Promise.all([readText('./index.html'), readText('./README.md')]);
+  const flat = readme.replace(/\s+/g, ' ');
+  const speed = html.match(/<input id="speed"[^>]*min="(\d+)"[^>]*max="(\d+)"/);
+  assert.ok(speed, 'speed slider min/max found');
+  assert.ok(flat.includes(`speed (${speed[1]}–${speed[2]} steps/s)`),
+    `README should describe the speed range as ${speed[1]}–${speed[2]} steps/s`);
+  const dens = html.match(/<input id="density"[^>]*min="(\d+)"[^>]*max="(\d+)"/);
+  assert.ok(dens, 'density slider min/max found');
+  assert.ok(flat.includes(`seed density (${dens[1]}–${dens[2]}%`),
+    `README should describe the seed density range as ${dens[1]}–${dens[2]}%`);
+  const resBlock = html.match(/<select id="res">([\s\S]*?)<\/select>/)[1];
+  const freqs = [...resBlock.matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]));
+  const minF = Math.min(...freqs), maxF = Math.max(...freqs);
+  const cells = (f) => 10 * f * f + 2;
+  assert.ok(flat.includes(`resolution (${cells(minF)}–${cells(maxF)} cells`),
+    `README should describe the resolution range as ${cells(minF)}–${cells(maxF)} cells`);
+  assert.ok(flat.includes(`panel offers ${minF}–${maxF}`),
+    `README should describe the panel frequency range as ${minF}–${maxF}`);
+});
+
 test('vendored three.js revision matches index.html/README/version comment', async () => {
   const [threeSrc, html, readme] = await Promise.all([
     readText('./vendor/three.module.js'), readText('./index.html'), readText('./README.md'),
@@ -548,7 +575,7 @@ test('main.js wires controls with addEventListener, never on* assignment', async
   // the listener form so on* assignment (which replaces a prior handler)
   // cannot creep back in.
   const main = await readText('./main.js');
-  assert.ok(!/\.(on(click|change|input|keydown))\s*=(?!=)/.test(main), 'no on* property assignment in main.js');
+  assert.ok(!/\.on[a-zA-Z]+\s*=(?!=)/.test(main), 'no on* property assignment in main.js');
   for (const id of ['play', 'step', 'rand', 'clear', 'rule', 'speed', 'density', 'res']) {
     assert.ok(main.includes(`$('${id}').addEventListener(`), `#${id} should use addEventListener`);
   }
@@ -856,19 +883,20 @@ test('pointer capture loss cleans up like pointercancel (no wedged orbit/pinch)'
 
 test('paintAt refreshes the camera pose before raycasting (no stale-pose clicks)', async () => {
   // A click can land after a drag/zoom but before the next frame renders;
-  // raycasting the old pose toggles the wrong cell. updateCamera() alone is
-  // not enough: it only sets position + matrixWorldNeedsUpdate, while
-  // Raycaster.setFromCamera reads camera.matrixWorld directly — paintAt must
-  // also call updateMatrixWorld() or the ray uses last frame's pose.
-  // The meshes' matrixWorld are stale the same way (auto-rotate spins the
-  // group in the frame loop, and nothing in the raycast path refreshes
-  // matrices — verified in vendored r170), and plain updateMatrixWorld()
-  // would not propagate through the dirty group (three clears the flag
-  // only on force), so paintAt force-propagates group→meshes before the
-  // fast-path raycast — the fallback's own refresh alone came too late.
+  // raycasting the old pose toggles the wrong cell. updateCamera() re-aims the
+  // camera via lookAt, but Object3D.lookAt calls updateWorldMatrix BEFORE it
+  // writes the new quaternion, so camera.matrixWorld still carries the old
+  // orientation; Raycaster.setFromCamera unprojects the ray through
+  // camera.matrixWorld, so paintAt must also call updateMatrixWorld() or the
+  // ray direction comes from the last frame's pose.
+  // Raycasting reads mesh matrices and never refreshes them (verified in
+  // vendored r170): freshly rebuilt meshes have identity matrixWorld until a
+  // frame renders, and auto-rotate leaves the group rotated — so paintAt
+  // force-propagates group→meshes before the fast-path raycast (a refresh
+  // after the raycast, as the fallback once did, came too late).
   // (Behavior needs a browser; pin statically.)
   const main = await readText('./main.js');
-  assert.ok(/function paintAt\(x, y\) \{[\s\S]{0,600}?updateCamera\(\)[\s\S]{0,200}?camera\.updateMatrixWorld\(\)/.test(main),
+  assert.ok(/^\s*updateCamera\(\);\n\s*camera\.updateMatrixWorld\(\);/m.test(main),
     'paintAt(x, y) calls updateCamera() + camera.updateMatrixWorld() before raycasting');
   assert.ok(main.includes('group.updateMatrixWorld(true);'),
     'paintAt force-refreshes group→mesh matrices before the fast-path raycast');
