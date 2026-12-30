@@ -102,8 +102,10 @@ let acc = 0;
 // original still exists, so a context loss after a good frame cannot
 // resurrect the removed overlay.
 let bootPresent = true;
-// declared BEFORE the context listeners below: a GPU reset during startup
-// assigns these flags, and a not-yet-executed `let` would throw a TDZ error
+// declared BEFORE the context listeners below: listeners stay registered even
+// if module evaluation aborts later (e.g. WebGL unavailable in buildWorld), so
+// any flag a later GPU-reset event assigns must already be initialized — a
+// declaration placed after the listeners would sit in TDZ on that event
 let instancesDirty = true, sparkDirty = true, viewDirty = true;
 // mirrors WebGL context liveness for the frame loop: while lost, the renderer
 // early-returns from render() (vendored three r170), so the loop must not
@@ -142,8 +144,11 @@ function showBootMessage(msg) {
   const sub = b.querySelector('.bsub');
   if (sub) sub.textContent = msg;
 }
-// defaults are read from the DOM below (after the elements exist), so the
-// markup stays the single source of truth for initial values
+// speed/density defaults are read from the DOM below (the elements exist by
+// the time this module runs), so the markup stays the single source of truth
+// for initial control values; `playing` has no input control of its own, so
+// its default lives here and the markup's initial #play label mirrors it
+// (pinned in test.mjs)
 let playing = true, stepsPerSec = 0, densityFrac = 0; // densityFrac: 0..1 fraction (slider shows percent)
 // instance colors depend on (alive, age), not on the camera, so they only need
 // rewriting when simulation state actually changes — auto-rotate spins the
@@ -816,11 +821,11 @@ function updateHud() {
 }
 
 let last = performance.now();
-// Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The
-// frame loop clamps dt (and drops banked steps), but `last` keeps its old
-// value across the hidden span — re-baseline it here so the first visible
-// frame doesn't see a phantom burst. (The dt clamp already prevents one
-// today; this keeps `acc` honest if the clamp ever changes.)
+// Browsers throttle rAF in hidden tabs, so `dt` balloons on return. The dt
+// clamp only bounds the damage (a ≤0.05 s delta still fires up to 3 steps at
+// 60/s) and `last` keeps its old value across the hidden span — re-baseline
+// it here so the first visible frame sees a fresh delta instead of a
+// catch-up burst.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') last = performance.now();
 });

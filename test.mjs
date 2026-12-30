@@ -11,7 +11,8 @@
 //     topological, adjacency)
 //   · for freq >= 2, no two pentagons are edge-adjacent
 //   · every cell ring is a simple (non-self-intersecting) polygon on the sphere
-//   · centers and ring corners lie on the unit sphere
+//   · centers and ring corners lie on the unit sphere, and `r` equals the mean
+//     chord distance from the center to the ring corners
 //   · cell frames are orthonormal and right-handed (u × w = center), so makeBasis in main.js
 //     orients ring-aligned without mirroring
 //   · the flat drawn cell (ring-aligned, fitted radius) stays inside its true cell
@@ -22,8 +23,10 @@
 //     labels, resolution labels, initial slider labels + slider/resolution
 //     ranges vs README, exactly-one-selected rules and resolutions,
 //     theme-color vs scene background, HISTORY_MAX vs
-//     README, capture-phase boot error handler, mouse-click blur,
-//     reduced-motion uncheck of auto-rotate, import-map paths resolvable,
+//     README, capture-phase boot error handler, mouse-click blur, initial
+//     #play label vs the playing default, keydown shortcut gating (modifier/
+//     repeat skip + focused form controls), reduced-motion uncheck of
+//     auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + stylesheet touch-action, tabbable WebGL canvas
 //     + its focus ring + pointerdown focus, FIT_R_FRAC/FIT_MARGIN fit caps,
 //     vendored-addon import closure, shared-material disposal, paintAt
@@ -39,7 +42,8 @@
 //     clamp + visibility guard,
 //     sparkline width guard,
 //     tap-vs-drag slop gating (fixed 6px/10px slop, no cell-size scaling),
-//     wheel deltaMode normalization, camera gestures only flag viewDirty when
+//     wheel deltaMode normalization + pinch baseline reset on last-pointer
+//     lift, camera gestures only flag viewDirty when
 //     the pose actually changes (zero delta / clamp bounds do not repaint),
 //     composer MSAA target + startup resize sizing + guarded DPR sync,
 //     shared devicePixelRatio fallback + window-resize sparkline sizing,
@@ -266,6 +270,12 @@ for (const freq of [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20]) {
       assert.equal(new Set(c.neighbors).size, c.neighbors.length, 'duplicate neighbor');
       assert.ok(Math.abs(Math.hypot(...c.center) - 1) < 1e-9);
       assert.ok(c.r > 0);
+      // r is documented as the mean chord distance from the center to the
+      // ring corners — pin the definition itself, not just that all corners
+      // sit near some common radius
+      const meanR = c.poly.reduce((s, p) => s + dist(p, c.center), 0) / c.poly.length;
+      assert.ok(Math.abs(c.r - meanR) <= c.r * 1e-12,
+        `r ${c.r} is not the mean chord distance to ring corners ${meanR}`);
       assert.ok(isSimpleRing(c.poly, c.center), 'cell ring is not a simple polygon');
       for (const j of c.neighbors) {
         // topologically adjacent cells share two ring corners, so their centers
@@ -493,6 +503,20 @@ test('resolution labels match the true cell counts', async () => {
     'a second selected resolution option would silently override the first');
   const main = await readText('./main.js');
   assert.ok(main.includes("buildWorld(+$('res').value)"), 'startup must build the resolution selected in the markup');
+});
+
+test('initial play button label mirrors the playing default', async () => {
+  // #play is the only markup hint of the initial run state: main.js starts
+  // with playing = true and re-syncs the label at startup, so a drifted
+  // markup label would flash the wrong state before the module runs (and a
+  // changed default would silently keep "Pause" on screen until then).
+  const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
+  const btn = html.match(/<button type="button" id="play">([^<]+)<\/button>/);
+  assert.ok(btn, 'play button present in markup');
+  assert.ok(main.includes('let playing = true,'), 'main.js starts playing');
+  assert.equal(btn[1], 'Pause', 'markup label mirrors playing = true');
+  assert.ok(main.includes("$('play').textContent = playing ? 'Pause' : 'Play';"),
+    'startup syncs the label from playing');
 });
 
 test('initial slider labels match their values (markup is the source of truth)', async () => {
@@ -862,8 +886,10 @@ test('WebGL context loss surfaces and recovers (lost message, restored repaint)'
     'contextLost tracked in both handlers');
   assert.ok(main.includes('if (!firstFrameDrawn && !contextLost)'),
     'boot dismissal gated on a live context');
-  // the flags the restored handler assigns must be declared before it runs:
-  // a GPU reset during startup must not hit a TDZ ReferenceError
+  // the flags the restored handler assigns must be declared before the
+  // listeners are registered: listeners stay attached even if module
+  // evaluation aborts later, so a GPU reset after an aborted startup must not
+  // find the flags in TDZ (ReferenceError inside the handler)
   const decl = main.indexOf('let instancesDirty = true, sparkDirty = true, viewDirty = true;');
   const listener = main.indexOf("addEventListener('webglcontextrestored'");
   assert.ok(decl !== -1 && listener !== -1 && decl < listener,
@@ -1017,6 +1043,8 @@ test('wheel zoom normalizes deltaMode and shares pinch bounds', async () => {
     'shared zoom bounds pinned');
   assert.ok(main.includes('if (pointers.size >= 2) pinchD = pinchDist();'),
     'pinch re-baselined when a finger lifts (no zoom jump)');
+  assert.equal((main.match(/else if \(pointers\.size === 0\) pinchD = 0;/g) || []).length, 2,
+    'pinch baseline cleared when the last pointer lifts (endPointer + cancelPointer)');
 });
 
 test('camera gestures flag viewDirty only when the pose actually changes', async () => {
@@ -1141,6 +1169,31 @@ test('reseed/clear reset the step accumulator (no immediate ghost step)', async 
   const decl = main.indexOf('let acc = 0;');
   assert.ok(decl !== -1 && decl < main.indexOf('function randomize()'),
     'acc is declared before the reset helpers');
+});
+
+test('keyboard shortcuts: bindings and focused-control/modifier gating', async () => {
+  // The global keydown handler implements the documented shortcuts (Space
+  // play/pause, s/S/→ step, r/R reseed, c/C clear; +/- zoom is pinned
+  // separately). It must bail on modified chords (Ctrl+R reloads, …), key
+  // repeat, and any focused form control: otherwise Space on a focused
+  // button would double-toggle (native activation + shortcut) and letters on
+  // a select/range would fire shortcuts instead of reaching the control.
+  // Pinned statically; the browser behavior (focused-button Space, suspended
+  // 's') is covered by smoke.mjs.
+  const main = await readText('./main.js');
+  const kd = main.slice(main.indexOf("window.addEventListener('keydown'"),
+    main.indexOf('function onResize'));
+  assert.ok(kd.length > 0, 'sanity: keydown handler slice found');
+  const mods = kd.indexOf('if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;');
+  const tags = kd.indexOf("if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;");
+  const space = kd.indexOf("if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }");
+  assert.ok(mods !== -1 && tags !== -1 && space !== -1,
+    'modifier/repeat, focused-control, and Space guards present');
+  assert.ok(mods < space && tags < space, 'guards precede the bindings they protect');
+  assert.ok(kd.includes("else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();"),
+    'ArrowRight / s / S steps');
+  assert.ok(kd.includes("else if (e.key === 'r' || e.key === 'R') randomize();"), 'r / R reseeds');
+  assert.ok(kd.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"), 'c / C clears');
 });
 
 test('clear is bound to C and the hints agree (no shortcut-less button)', async () => {

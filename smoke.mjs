@@ -1,7 +1,8 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
 // this script exercises the real interaction paths (pause/step/reseed keys and
-// panel buttons, shortcut gating while a panel control has focus, cell clicks
+// panel buttons, shortcut gating while a panel control has focus, keyboard-
+// activated buttons toggling once and retaining focus, cell clicks
 // inside/outside the sphere, short and long orbit drags, canvas focus,
 // sparkline render, max resolution, reseed-on-rebuild, resize-while-paused,
 // context loss/restore, reduced motion startup + live change, and page-error
@@ -276,6 +277,30 @@ try {
   await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) === g + 1,
     gPaused, { timeout: 5000 }).catch(() => {});
   ok("'s' still steps after a mouse-clicked button blurred", (await num('gen')) === gPaused + 1);
+
+  // keyboard-activated buttons: Space on the focused Play button must toggle
+  // exactly once — the native activation fires the button, and the window
+  // keydown handler must skip BUTTON targets or it would toggle a second time
+  // back to paused — while detail === 0 keeps focus on the button
+  await page.focus('#play');
+  await page.keyboard.press('Space');
+  ok('Space on the focused Play button toggles once and keeps focus',
+    (await txt('play')) === 'Pause' &&
+    await page.evaluate(() => document.activeElement?.id === 'play'));
+  await page.keyboard.press('Space');
+  ok('Space again on the focused Pause button pauses and keeps focus',
+    (await txt('play')) === 'Play' &&
+    await page.evaluate(() => document.activeElement?.id === 'play'));
+  // Enter on a focused Step button likewise activates once and keeps focus
+  const gKbdStep = await num('gen');
+  await page.focus('#step');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((g) => Number(document.getElementById('gen').textContent) === g + 1,
+    gKbdStep, { timeout: 5000 }).catch(() => {});
+  ok('Enter on the focused Step button steps once and keeps focus',
+    (await num('gen')) === gKbdStep + 1 &&
+    await page.evaluate(() => document.activeElement?.id === 'step'));
+  await page.evaluate(() => document.activeElement?.blur());
 
   // Resolution change updates the cell-count label, reseeds at gen 0, and
   // preserves the pause state (play/pause is the user's, not the rebuild's)

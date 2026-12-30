@@ -52,9 +52,10 @@ GPU load.
 ## Rules
 
 Default is **Hex Life `B2/S34`** — the standard Life-equivalent for hexagonal grids,
-where each cell has 6 neighbors (a cell is born with exactly 2 live neighbors and
-survives with 3 or 4). Presets for Classic Life, HighLife, Day & Night, Seeds, Maze,
-and Coral are included; pentagons just apply the same counts to their 5 neighbors.
+where each cell has 6 neighbors (5 on a pentagon; a cell is born with exactly 2
+live neighbors and survives with 3 or 4). Presets for Classic Life, HighLife,
+Day & Night, Seeds, Maze, and Coral are included; pentagons just apply the same
+counts to their 5 neighbors.
 Counts above 6 never fire here — no cell on this sphere has more than 6
 neighbors — so Day & Night's 7/8 and Coral's 7/8 are inert on hexagons and
 pentagons alike (kept so the preset names stay canonical).
@@ -62,10 +63,10 @@ pentagons alike (kept so the preset names stay canonical).
 Cells are flat: they simply brighten when alive — aqua → blue → violet as they age — and
 darken when dead. Nothing pops out of the surface.
 The sparkline tracks population over the last 140 generations. Idle frames are
-skipped whenever nothing has changed since the last render — paused, or playing
-slower than the display refresh, with auto-rotate off — so the GPU stays quiet
-until a step, a click, a resize, or a camera move (drag, pinch, wheel, or +/−
-zoom all repaint).
+skipped whenever nothing has changed since the last render — auto-rotate is off
+and no step is due (paused, or playing slower than the display refresh) — so
+the GPU stays quiet until a step, a click, a resize, or a camera move (drag,
+pinch, wheel, or +/− zoom all repaint).
 Auto-rotate defaults to off when your system requests reduced motion, and turns off
 if that preference is enabled mid-session.
 
