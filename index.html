@@ -15,7 +15,7 @@
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   canvas { display:block; }
   /* the WebGL canvas (id="gl", assigned in main.js before the element is
-     appended) owns touch gestures (orbit/pinch/tap in main.js), so the
+     inserted) owns touch gestures (orbit/pinch/tap in main.js), so the
      browser must not swallow them for scrolling/zooming; the sparkline
      canvas is a passive readout and keeps the default behavior. Keeping the
      policy here — never re-set from JS via el.style — makes the stylesheet

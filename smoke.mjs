@@ -1,12 +1,14 @@
 // Opt-in browser smoke test: `npm run smoke` (NOT part of `npm test`).
 // test.mjs pins main.js behavior statically because node has no DOM/WebGL;
 // this script exercises the real interaction paths (pause/step/reseed keys and
-// panel buttons, shortcut gating while a panel control has focus, keyboard-
-// activated buttons toggling once and retaining focus, cell clicks
-// inside/outside the sphere, short and long orbit drags, canvas focus,
-// sparkline render, max resolution, reseed-on-rebuild, resize-while-paused,
-// context loss/restore, reduced motion startup + live change, and page-error
-// cleanliness in both contexts) in a headless Chromium. It needs
+// panel buttons, first-Tab canvas focus + canvas focus retained across
+// keyboard shortcuts, shortcut gating while an input or select has focus,
+// keyboard-activated buttons toggling once and retaining focus, cell clicks
+// inside/outside the sphere, short and long orbit drags, canvas click focus,
+// sparkline render, density-slider reseed population, max resolution,
+// reseed-on-rebuild, resize-while-paused, context loss/restore, reduced
+// motion startup + live change, and page-error cleanliness in both contexts)
+// in a headless Chromium. It needs
 // playwright-core + a Chromium binary — neither is a project dependency
 // (npm test stays dependency-free) — so resolve them from
 // the environment and SKIP cleanly (exit 0) when absent:
@@ -145,6 +147,14 @@ try {
   });
   ok('sparkline drawn on first frame', sparkPainted > 0, `${sparkPainted} painted px`);
 
+  // the WebGL canvas is prepended to <body>, so it is the first tab stop:
+  // Tab reaches the view before the panel controls
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Tab');
+  ok('first Tab reaches the WebGL canvas (before the panel controls)',
+    await page.evaluate(() => document.activeElement?.id === 'gl'));
+  await page.evaluate(() => document.activeElement?.blur());
+
   // playing: generation advances
   await wait(600);
   const g1 = await num('gen');
@@ -162,6 +172,8 @@ try {
   await wait(500);
   ok('Space pauses (gen frozen)', (await num('gen')) === gp, `gen=${gp}`);
   ok('play button shows Play while paused', (await txt('play')) === 'Play');
+  ok('Space keeps focus on the canvas (programmatic click does not blur)',
+    await page.evaluate(() => document.activeElement?.id === 'gl'));
 
   // shortcuts are suspended while a panel control has focus (documented):
   // with the speed slider focused, 's' must not step; blurring restores it
@@ -170,6 +182,16 @@ try {
   await wait(200);
   ok("panel-control focus suspends shortcuts ('s' does not step)",
     (await num('gen')) === gp, `gen=${await num('gen')}`);
+  await page.evaluate(() => document.activeElement?.blur());
+  // a focused select likewise consumes keys ('r' would reseed if the shortcut
+  // leaked; no rule label starts with R, so type-ahead cannot change the rule)
+  const popSel = await num('pop');
+  await page.focus('#rule');
+  await page.keyboard.press('r');
+  await wait(200);
+  ok("select focus suspends shortcuts ('r' does not reseed)",
+    (await num('gen')) === gp && (await num('pop')) === popSel,
+    `gen=${await num('gen')} pop=${await num('pop')}`);
   await page.evaluate(() => document.activeElement?.blur());
 
   // step keys advance exactly one generation while paused
@@ -255,6 +277,22 @@ try {
   ok('Reseed button repopulates at gen 0',
     (await num('pop')) > 0 && (await num('gen')) === 0, `gen=${await num('gen')} pop=${await num('pop')}`);
 
+  // the density slider drives the seed on Reseed: at 60% of 362 cells the
+  // population lands near 217 (binomial sd ~9), so 45–75% bounds are >5σ
+  // from the mean — an ignored/stale densityFrac would stay near 18%
+  const totalCells = await page.evaluate(() =>
+    Number(document.getElementById('cellcount').textContent.match(/^\d+/)[0]));
+  await page.evaluate(() => { const s = document.getElementById('density'); s.value = '60'; s.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('#rand');
+  await page.waitForFunction((n) => {
+    const p = Number(document.getElementById('pop').textContent);
+    return p > 0.45 * n && p < 0.75 * n;
+  }, totalCells, { timeout: 5000 }).catch(() => {});
+  const popDense = await num('pop');
+  ok('density slider drives the Reseed population (~60%)',
+    popDense > 0.45 * totalCells && popDense < 0.75 * totalCells && (await num('gen')) === 0,
+    `${popDense}/${totalCells} = ${(popDense / totalCells).toFixed(2)}`);
+
   // mouse-clicked panel buttons hand focus back to <body>: Play/Pause toggles
   // the run state and blurs, so the step shortcut keeps working afterwards
   // (keyboard activation, detail === 0, keeps focus instead)
@@ -337,6 +375,9 @@ try {
 
   // Rule change + stepping still work
   await page.selectOption('#rule', 'B3/S23');
+  // selectOption leaves focus unchanged in current Playwright, but blur so the
+  // keydown handler cannot be gated on the focused select if that ever changes
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(() => Number(document.getElementById('gen').textContent) >= 1,
     null, { timeout: 5000 }).catch(() => {});

@@ -22,12 +22,15 @@ renderer.toneMappingExposure = 1.15;
 // Tabbable so keyboard users can focus the view and use its shortcuts —
 // without it, Tab only lands on the panel controls, whose focused state
 // suspends the global keydown shortcuts (and keyboard zoom would be
-// unreachable, since the panel has no zoom control).
+// unreachable, since the panel has no zoom control). Prepended below so the
+// view is the first tab stop rather than trailing all the panel controls.
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
 renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press Space to play or pause, S or Right Arrow to step, R to reseed, C to clear, + or - to zoom while this view is focused.');
 renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
-document.body.appendChild(renderer.domElement);
+// prepend (not append): the canvas leads the tab order, so Tab focuses the
+// view's shortcuts ahead of the panel controls
+document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x04060b);
@@ -61,17 +64,17 @@ scene.add(group);
 // samples:0 (verified in vendored EffectComposer), so cell edges would alias
 // without an explicit multisampled target. 4 samples is the WebGL2 sweet
 // spot; its clone (renderTarget2) inherits samples. The target is created at
-// CSS size and EffectComposer scales it by pixel ratio only in
-// setSize()/setPixelRatio() — crucially, when a custom target is passed the
-// composer adopts its width/height as the CSS size, so pre-scaling by pixel
-// ratio here would double-scale on HiDPI at the first resize. But the
-// constructor never calls setSize either, so without an explicit startup
-// sizing (onResize() below, invoked once before the first frame) the target
-// stays at CSS resolution on HiDPI displays and the final pass upscales a
-// half-res image for the whole session (until the first window resize).
-// HalfFloatType matches the composer's default (bloom chain). Pinned in
-// test.mjs (.samples option + unscaled constructor size + startup onResize
-// call).
+// CSS size because EffectComposer treats a custom target's width/height as
+// the CSS size and multiplies by pixel ratio only in setSize()/setPixelRatio():
+// pre-scaling here would make addPass() size every pass at width × pixelRatio
+// (double-scaled bloom targets) until a setSize() resets the dimensions. The
+// constructor never calls setSize (addPass sizes passes, not the target), so
+// without an explicit startup sizing (onResize() below, invoked once before
+// the first frame) the target stays at CSS resolution on HiDPI displays and
+// the final pass upscales a half-res image for the whole session (until the
+// first window resize). HalfFloatType matches the composer's default (bloom
+// chain). Pinned in test.mjs (.samples option + unscaled constructor size +
+// startup onResize call).
 const _csize = renderer.getSize(new THREE.Vector2());
 const composerTarget = new THREE.WebGLRenderTarget(
   _csize.x, _csize.y,
@@ -204,9 +207,8 @@ function buildWorld(freq) {
   // hexMesh and pentMesh share one material — collect both meshes' materials
   // and dispose the set exactly once (disposing per mesh would hit the shared
   // material twice; either mesh may still be null before the first build).
-  // InstancedMesh.dispose() also releases the
-  // instanceMatrix/instanceColor GPU buffers, which geometry.dispose()
-  // does not touch.
+  // InstancedMesh.dispose() also releases the instanceMatrix/instanceColor GPU
+  // buffers, which geometry.dispose() does not touch.
   const oldMats = new Set();
   for (const o of [hexMesh, pentMesh]) {
     if (o) { group.remove(o); o.dispose(); o.geometry.dispose(); oldMats.add(o.material); }
@@ -477,8 +479,8 @@ const pointers = new Map();
 let downX = 0, downY = 0, dragged = false, pinchD = 0;
 const el = renderer.domElement;
 // touch-action:none for this canvas lives in index.html's stylesheet (see
-// the canvas#gl rule there) — the id is set before the element is appended,
-// so the rule applies the moment the canvas enters the DOM. Deliberately
+// the canvas#gl rule there) — the id is set before the element is inserted
+// into the DOM, so the rule applies the moment the canvas appears. Deliberately
 // not re-set here via el.style: the stylesheet is the single source of
 // truth, and a second write only invites the two to drift apart.
 
@@ -754,8 +756,9 @@ window.addEventListener('keydown', (e) => {
   // re-trigger the button (native activation) and call this handler, toggling
   // play twice; and letters pressed while a select/range is focused are for
   // that control, not shortcuts. Mouse-clicked buttons blur back to <body>
-  // (see blurAfterMouseClick above), so this skip only bites while a control
-  // is deliberately tabbed to — the shortcuts work everywhere else.
+  // (see blurAfterMouseClick above), but a clicked or tabbed select/slider
+  // keeps focus — as the README documents — and a keyboard-activated button
+  // keeps it deliberately, so the skip applies until focus leaves them.
   // with a modifier held these are browser/OS chords (Ctrl+R reloads, …),
   // not shortcuts
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;

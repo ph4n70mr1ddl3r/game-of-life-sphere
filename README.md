@@ -46,8 +46,9 @@ GPU load.
 - Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
   (1–60 steps/s); seed density (2–60%, applied on Reseed); sphere resolution
   (162–4002 cells, rebuilding reseeds); and an auto-rotate toggle (on by
-  default, off when your system requests reduced motion). Tab reaches the
-  WebGL canvas itself, so the shortcuts above work without touching the panel.
+  default, off when your system requests reduced motion). The WebGL canvas is
+  the first tab stop, so Tab reaches it before the panel controls and the
+  shortcuts above work without touching the panel.
 
 ## Rules
 

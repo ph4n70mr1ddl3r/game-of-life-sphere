@@ -28,7 +28,8 @@
 //     repeat skip + focused form controls), reduced-motion uncheck of
 //     auto-rotate, import-map paths resolvable,
 //     seam-shell ordering + stylesheet touch-action, tabbable WebGL canvas
-//     + its focus ring + pointerdown focus, FIT_R_FRAC/FIT_MARGIN fit caps,
+//     (prepended as the first tab stop) + its focus ring + pointerdown focus,
+//     FIT_R_FRAC/FIT_MARGIN fit caps,
 //     vendored-addon import closure, shared-material disposal, paintAt
 //     front-facing guards (geometry-local face.normal lifted through the
 //     per-instance matrix; no separate hit.distance guard), paintAt
@@ -684,7 +685,7 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
     `occluder ${occ[1]} < seams ${seam[1]} < cell plane 1`);
   assert.ok(main.includes('1e7'), 'seam keys quantized at 1e7 (see header note)');
   // touch-action:none lives in the stylesheet (never el.style) so CSS is the
-  // single source of truth and applies the moment main.js appends the id'd
+  // single source of truth and applies the moment main.js inserts the id'd
   // canvas; the sparkline canvas keeps the default (auto) behavior.
   assert.ok(/canvas#gl \{ touch-action:none/.test(html),
     'stylesheet touch-action:none on the WebGL canvas (single source of truth)');
@@ -696,11 +697,17 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
 
 test('WebGL canvas is tabbable with an accessible label (keyboard shortcuts reachable)', async () => {
   // Without tabIndex the canvas is unreachable by keyboard: Tab lands only
-  // on panel controls, and the global keydown handler skips focused
-  // controls — so the view's shortcuts (notably +/- zoom, which has no panel
-  // equivalent) would be unreachable for keyboard-only users.
+  // on panel controls, whose focused state suspends the global keydown
+  // shortcuts — so the view's shortcuts (notably +/- zoom, which has no panel
+  // equivalent) would be unreachable for keyboard-only users. Prepending the
+  // canvas to <body> makes it the first tab stop: Tab reaches the view before
+  // any panel control (appending would trail all of them in DOM tab order).
   const main = await readText('./main.js');
   assert.ok(main.includes('.tabIndex = 0'), 'canvas made tabbable');
+  assert.ok(main.includes('document.body.prepend(renderer.domElement)'),
+    'canvas is prepended so it leads the tab order (first tab stop)');
+  assert.ok(!main.includes('document.body.appendChild(renderer.domElement)'),
+    'canvas must not be appended (would trail all panel controls in tab order)');
   assert.ok(main.includes("setAttribute('role', 'application')"), 'canvas role set');
   assert.ok(main.includes("setAttribute('aria-label'"), 'canvas labelled for AT');
   assert.ok(main.includes("renderer.domElement.id = 'gl';"), 'WebGL canvas carries the #gl stylesheet hook');
@@ -833,8 +840,9 @@ test('composer render target carries the MSAA samples (renderer antialias is a n
   // default samples is 0 — so renderer antialias (default framebuffer only)
   // never AA's the cells; MSAA belongs on the composer target. Pin the explicit
   // multisampled target, and that it is built at CSS size: EffectComposer adopts
-  // a custom target's size as its CSS size and scales by pixel ratio in
-  // setSize(), so pre-scaling here would double-scale on HiDPI at the first resize.
+  // a custom target's width/height as its CSS size and multiplies by pixel ratio
+  // in setSize(), so pre-scaling here would make addPass() size the passes at
+  // width × pixelRatio (double-scaled bloom targets) until a setSize() resets them.
   const main = await readText('./main.js');
   assert.ok(main.includes('{ type: THREE.HalfFloatType, samples: 4 }'),
     'composer target is HalfFloat + 4x MSAA');
