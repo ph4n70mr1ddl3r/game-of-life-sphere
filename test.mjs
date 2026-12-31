@@ -1215,7 +1215,7 @@ test('clear is bound to C and the hints agree (no shortcut-less button)', async 
   assert.ok(main.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"),
     'C/c key clears the world');
   assert.ok(/class="hint">drag orbit[^<]*c clear ·/.test(html), 'visible hint names C clear');
-  assert.ok(html.includes('R reseed, C clear '), '#cellhint names C clear');
+  assert.ok(html.includes('r reseed, c clear '), '#cellhint names C clear');
   assert.ok(readme.includes('**c** clear'), 'README names the C clear shortcut');
 });
 

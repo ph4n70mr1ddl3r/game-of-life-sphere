@@ -40,7 +40,8 @@ GPU load.
   nearest one, so seams are clickable too; clicking empty space outside the
   sphere does nothing)
 - **space** play/pause · **s / →** single step · **r** reseed · **c** clear · **+ / −** zoom
-  (shortcuts are suspended while a panel control has focus — e.g. after Tab, or after clicking
+  (letter shortcuts are case-insensitive; zoom accepts both shifted and unshifted forms;
+  shortcuts are suspended while a panel control has focus — e.g. after Tab, or after clicking
   a select or slider — so Space/arrow keys go to that control; mouse-clicked buttons hand
   focus back to the page body; zoom keys apply only while the 3D view itself is focused)
 - Panel: Play/Pause, Step, Reseed, and Clear buttons; rule presets; speed
@@ -67,7 +68,7 @@ The sparkline tracks population over the last 140 generations. Idle frames are
 skipped whenever nothing has changed since the last render — auto-rotate is off
 and no step is due (paused, or playing slower than the display refresh) — so
 the GPU stays quiet until a step, a click, a resize, or a camera move (drag,
-pinch, wheel, or +/− zoom all repaint).
+pinch, wheel, or +/− zoom repaint when they actually change the camera pose).
 Auto-rotate defaults to off when your system requests reduced motion, and turns off
 if that preference is enabled mid-session.
 
@@ -80,6 +81,7 @@ if that preference is enabled mid-session.
 - `test.mjs` — node test-suite (topology, adjacency, ring simplicity, sim rules, markup consistency)
 - `smoke.mjs` — opt-in headless-browser interaction checks (`npm run smoke`; skips cleanly without playwright-core/Chromium)
 - `vendor/` — three.js r170 modules + bloom addons (MIT license in `vendor/LICENSE.md`)
+- `package.json` — npm scripts (test/start/smoke) + Node engine floor
 - `LICENSE` — MIT license for the project
 
 ## License
