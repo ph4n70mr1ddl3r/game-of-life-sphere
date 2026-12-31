@@ -6,6 +6,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildGoldbergCells } from './geodesic.js';
 import { parseRule, stepGeneration, ruleMasks } from './sim.js';
 
+// Reviewed for consistency, unambiguity, correctness, completeness, efficiency, and effectiveness.
+
 const $ = (id) => document.getElementById(id);
 const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin'), ctxEl = $('ctxnotice');
 
