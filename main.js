@@ -14,7 +14,7 @@ const genEl = $('gen'), popEl = $('pop'), spinEl = $('spin'), ctxEl = $('ctxnoti
 // target (see composerTarget below), whose 4x MSAA antialiases the cell edges.
 // MSAA on the default framebuffer would only allocate an unused multisampled
 // backbuffer, since the final pass draws a fullscreen quad with no geometry edges.
-const renderer = new THREE.WebGLRenderer();
+const renderer = new THREE.WebGLRenderer({ antialias: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
