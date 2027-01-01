@@ -625,7 +625,9 @@ function paintAt(x, y) {
   // ray, so refresh it or the ray direction comes from the old pose.
   updateCamera();
   camera.updateMatrixWorld();
-  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  const rect = el.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+  ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   // Raycaster.setFromCamera normalizes ray.direction (three r170); the
   // fallback's perpendicular-distance math below relies on |D| = 1.

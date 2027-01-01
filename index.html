@@ -172,6 +172,15 @@
       var sub = b && b.querySelector('.bsub');
       if (sub) sub.textContent = 'failed to load — see console for details';
     }, true);
+    // A rejected module-load promise (or any uncaught rejection during boot)
+    // would otherwise leave the "loading renderer…" overlay hanging with no
+    // message; the same boot-only guard keeps post-boot rejections from
+    // overwriting a running session.
+    window.addEventListener('unhandledrejection', function () {
+      var b = document.getElementById('boot');
+      var sub = b && b.querySelector('.bsub');
+      if (sub) sub.textContent = 'failed to load — see console for details';
+    });
   </script>
   <script type="module" src="./main.js"></script>
 </body>
