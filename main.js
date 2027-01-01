@@ -800,6 +800,7 @@ function onResize() {
   // (camera moves set it too — see the orbit/wheel handlers)
 }
 window.addEventListener('resize', onResize);
+visualViewport?.addEventListener('resize', onResize);
 
 // initial control values come from the markup (single source of truth): the
 // slider positions drive both the state and their labels, so editing a

@@ -14,7 +14,7 @@ to each other), but the panel offers 4–20, where pentagons are always isolated
 ES modules need to be served over HTTP (any static server works):
 
 ```sh
-npm test          # structural checks on the polyhedron + simulation rules (Node ≥20)
+npm test          # structural + source-consistency checks (polyhedron, sim, markup/source pins; Node ≥20)
 npm start         # python3 -m http.server 8000, then open http://localhost:8000
 npm run smoke     # opt-in headless-browser interaction checks (needs playwright-core + Chromium; skips cleanly if absent)
 ```
