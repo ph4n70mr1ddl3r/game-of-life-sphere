@@ -768,6 +768,7 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
   else if ((e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') && e.target === el) {
+    // +/= zooms in (smaller dist), -/_ zooms out (larger dist), matching the wheel/pinch direction
     const next = clampDist(dist * (e.key === '-' || e.key === '_' ? 1 / 0.88 : 0.88));
     // at a zoom bound the key changes nothing: do not force a repaint
     if (next !== dist) { dist = next; viewDirty = true; }
