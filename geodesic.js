@@ -175,7 +175,10 @@ export function buildGoldbergCells(freq) {
       const th = (k / ring.length) * 2 * Math.PI;
       fit = Math.min(fit, radiusAt(th), radiusAt(th + Math.PI / ring.length) / Math.cos(Math.PI / ring.length));
     }
-    const scale = Math.min(r * FIT_R_FRAC, fit * FIT_MARGIN);
+    // Defensive fallback: fit should always be finite for a valid convex cell,
+    // but if numerical issues ever leave it non-finite, keep the r*FIT_R_FRAC cap.
+    const fitMargin = Number.isFinite(fit) && fit > 0 ? fit * FIT_MARGIN : Infinity;
+    const scale = Math.min(r * FIT_R_FRAC, fitMargin);
 
     cells.push({
       center, poly, r, neighbors: [...nbr[v]], pent: nbr[v].size === 5,

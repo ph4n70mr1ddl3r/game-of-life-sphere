@@ -433,6 +433,7 @@ function sizeSpark() {
  */
 function drawSpark() {
   sparkDirty = false; // drawSpark owns the flag: callers need not clear it
+  if (!sctx) return;
   const w = spark.width, h = spark.height;
   sctx.clearRect(0, 0, w, h);
   if (history.length < 1) return;
@@ -647,7 +648,9 @@ function paintAt(x, y) {
   // space: the per-instance matrix must compose in front of it. (The old
   // mesh-only lift compared the group's Z axis against the ray, rejecting
   // valid clicks at random group rotations.)
-  const hits = raycaster.intersectObjects([hexMesh, pentMesh]);
+  const targets = [hexMesh, pentMesh].filter(Boolean);
+  if (targets.length === 0) return;
+  const hits = raycaster.intersectObjects(targets);
   let hit = hits.length ? hits[0] : null;
   if (hit) {
     if (hit.face?.normal == null || hit.instanceId == null) hit = null;
@@ -770,6 +773,7 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'TEXTAREA') return;
   if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); $('play').click(); }
   else if ((e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') && e.target === el) {
+    e.preventDefault();
     // +/= zooms in (smaller dist), -/_ zooms out (larger dist), matching the wheel/pinch direction
     const next = clampDist(dist * (e.key === '-' || e.key === '_' ? 1 / 0.88 : 0.88));
     // at a zoom bound the key changes nothing: do not force a repaint
