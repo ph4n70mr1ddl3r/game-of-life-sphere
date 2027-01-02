@@ -28,7 +28,7 @@ renderer.toneMappingExposure = 1.15;
 // view is the first tab stop rather than trailing all the panel controls.
 renderer.domElement.tabIndex = 0;
 renderer.domElement.setAttribute('role', 'application');
-renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press space to play or pause, s or right arrow to step, r to reseed, c to clear, + or - to zoom while this view is focused.');
+renderer.domElement.setAttribute('aria-label', 'HexaSphere 3D view. Drag to orbit, scroll or pinch to zoom, click a cell to toggle it. Press space to play or pause, s or right arrow to step, r to reseed, c to clear, a to toggle auto-rotate, + or - to zoom while this view is focused.');
 renderer.domElement.id = 'gl'; // stylesheet hook: touch-action + focus ring target #gl, not every <canvas>
 // prepend (not append): the canvas leads the tab order, so Tab focuses the
 // view's shortcuts ahead of the panel controls
@@ -797,6 +797,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight' || e.key === 's' || e.key === 'S') step();
   else if (e.key === 'r' || e.key === 'R') randomize();
   else if (e.key === 'c' || e.key === 'C') clearWorld();
+  else if (e.key === 'a' || e.key === 'A') spinEl.checked = !spinEl.checked; // toggle auto-rotate (same control as the panel checkbox; takes effect on the next frame via the idle-skip's `spinning` term)
 });
 
 /**

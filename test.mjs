@@ -1202,6 +1202,8 @@ test('keyboard shortcuts: bindings and focused-control/modifier gating', async (
     'ArrowRight / s / S steps');
   assert.ok(kd.includes("else if (e.key === 'r' || e.key === 'R') randomize();"), 'r / R reseeds');
   assert.ok(kd.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"), 'c / C clears');
+  assert.ok(kd.includes("else if (e.key === 'a' || e.key === 'A') spinEl.checked = !spinEl.checked;"),
+    'a / A toggles auto-rotate via the same panel checkbox (no duplicate spin state)');
 });
 
 test('clear is bound to C and the hints agree (no shortcut-less button)', async () => {
@@ -1215,8 +1217,15 @@ test('clear is bound to C and the hints agree (no shortcut-less button)', async 
   assert.ok(main.includes("else if (e.key === 'c' || e.key === 'C') clearWorld();"),
     'C/c key clears the world');
   assert.ok(/class="hint">drag orbit[^<]*c clear ·/.test(html), 'visible hint names C clear');
-  assert.ok(html.includes('r reseed, c clear '), '#cellhint names C clear');
+  assert.ok(html.includes('r reseed, c clear, a auto-rotate '), '#cellhint names C clear and the A auto-rotate toggle');
+  assert.ok(/class="hint">[^<]*a auto-rotate ·/.test(html), 'visible hint names the A auto-rotate toggle');
+  assert.ok(html.includes('a auto-rotate (mouse-clicked'), '#cellhint names A auto-rotate');
   assert.ok(readme.includes('**c** clear'), 'README names the C clear shortcut');
+  assert.ok(readme.includes('**a** auto-rotate toggle'), 'README names the A auto-rotate shortcut');
+  // Toggling must reuse the panel checkbox (single source of truth) so the
+  // reduced-motion uncheck listener and the idle-skip's `spinning` term
+  // observe the same state — a second `let spin` boolean would fork it.
+  assert.ok(!main.includes('let spin'), 'no duplicate spin state next to the checkbox');
 });
 
 test('no dead manifest link (an incomplete data-URI manifest installs nothing)', async () => {
