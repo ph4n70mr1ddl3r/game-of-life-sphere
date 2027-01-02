@@ -128,7 +128,7 @@ let contextLost = false;
 renderer.domElement.addEventListener('webglcontextlost', () => {
   contextLost = true;
   showBootMessage('graphics context lost — waiting for the GPU to recover…');
-  ctxEl.classList.add('show'); // post-boot there is no overlay left to say this on
+  if (!bootPresent) ctxEl.classList.add('show'); // post-boot there is no overlay left to say this on
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   contextLost = false;
@@ -198,11 +198,11 @@ function flatPolyGeometry(sides) {
 }
 
 /**
- * Rebuild the world at the given subdivision frequency (4–20 from the panel).
+ * Rebuild the world at the given subdivision frequency.
  * Disposes the previous sphere, meshes, seam lines, occluder, and their
  * shared cell material, rebuilds the Goldberg polyhedron cells, re-creates
  * the instanced meshes, the occluder, and the seam shell, then reseeds.
- * @param {number} freq - Subdivision frequency (integer >= 1).
+ * @param {number} freq - Subdivision frequency (integer >= 1; the panel offers 4–20).
  */
 function buildWorld(freq) {
   // Build the Goldberg polyhedron sphere and initialize simulation state.
@@ -221,17 +221,13 @@ function buildWorld(freq) {
   }
 
   const raw = buildGoldbergCells(freq);
+  // Keep only the runtime state the sim/renderer need; build-only geometry
+  // (polygon rings, frames, fitted radius) stays in `raw` and is dropped after
+  // the meshes/lines are constructed to avoid retaining thousands of Vector3s.
   cells = raw.map((c) => ({
     n: new THREE.Vector3(...c.center),          // outward normal / cell center
-    poly: c.poly.map((p) => new THREE.Vector3(...p)),
     r: c.r,                                     // mean circumradius (mean chord distance to ring corners)
-    // ring-aligned tangent frame (u at ring corner 0, w = n × u) and the
-    // fitted drawn radius that keeps the flat cell inside the true cell
-    u: new THREE.Vector3(...c.frame.u),
-    w: new THREE.Vector3(...c.frame.w),
-    radius: c.radius,
     neighbors: c.neighbors,
-    pent: c.pent,
   }));
   N = cells.length;
   alive = new Uint8Array(N);
@@ -242,7 +238,7 @@ function buildWorld(freq) {
     color: 0xffffff, roughness: 0.55, metalness: 0.12, flatShading: true,
   });
   const hexIdx = [], pentIdx = [];
-  cells.forEach((c, i) => (c.pent ? pentIdx : hexIdx).push(i));
+  raw.forEach((c, i) => (c.pent ? pentIdx : hexIdx).push(i));
   hexIds = hexIdx; pentIds = pentIdx;
 
   hexMesh = new THREE.InstancedMesh(flatPolyGeometry(6), mat, hexIdx.length);
@@ -261,19 +257,24 @@ function buildWorld(freq) {
   // updateInstances() immediately overwrites these placeholders with the real
   // per-cell colors. The loop is a no-op for a zero-count mesh — at freq=1
   // every cell is a pentagon, so hexMesh.instanceColor stays null.
-  const white = new THREE.Color(0xffffff);
-  hexIdx.forEach((_, k) => hexMesh.setColorAt(k, white));
-  pentIdx.forEach((_, k) => pentMesh.setColorAt(k, white));
+  _c.set(0xffffff);
+  hexIdx.forEach((_, k) => hexMesh.setColorAt(k, _c));
+  pentIdx.forEach((_, k) => pentMesh.setColorAt(k, _c));
   // instanceColor is null until setColorAt runs, so a zero-count mesh
   // (freq 1 would be all pentagons) has none to mark dynamic
   for (const mesh of [hexMesh, pentMesh]) mesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
-  for (const c of cells) {
-    _s.set(c.radius, c.radius, 1);
+  const u = new THREE.Vector3(), w = new THREE.Vector3();
+  for (let i = 0; i < N; i++) {
+    const src = raw[i];
+    const cell = cells[i];
+    _s.set(src.radius, src.radius, 1);
     // ring-aligned orientation: local +X along frame.u, +Y along frame.w,
     // +Z along the outward normal; flat on the sphere, no height offset
-    _q.setFromRotationMatrix(_b.makeBasis(c.u, c.w, c.n));
-    _m.compose(c.n, _q, _s);
-    c.mesh.setMatrixAt(c.local, _m);
+    u.fromArray(src.frame.u);
+    w.fromArray(src.frame.w);
+    _q.setFromRotationMatrix(_b.makeBasis(u, w, cell.n));
+    _m.compose(cell.n, _q, _s);
+    cell.mesh.setMatrixAt(cell.local, _m);
   }
   hexMesh.instanceMatrix.needsUpdate = pentMesh.instanceMatrix.needsUpdate = true;
   group.add(hexMesh, pentMesh);
@@ -294,21 +295,19 @@ function buildWorld(freq) {
   // shared by exactly 3 cells and computed once in buildGoldbergCells, so it
   // is bit-identical in every incident cell; quantizing at 1e7 (far finer
   // than any corner spacing — freq 20: min edge ~2.5e-2) identifies identical
-  // corners without merging distinct ones. Keying by Vector3 identity would
-  // not dedup here: buildWorld spreads each corner into a fresh Vector3 per
-  // cell above, so identity never matches across cells.
+  // corners without merging distinct ones.
   const lp = [];
   const seenEdge = new Set();
-  const vkey = (p) => `${Math.round(p.x * 1e7)},${Math.round(p.y * 1e7)},${Math.round(p.z * 1e7)}`;
-  for (const c of cells) {
-    const P = c.poly;
+  const vkey = (p) => `${Math.round(p[0] * 1e7)},${Math.round(p[1] * 1e7)},${Math.round(p[2] * 1e7)}`;
+  for (const src of raw) {
+    const P = src.poly;
     for (let k = 0; k < P.length; k++) {
       const a = P[k], b = P[(k + 1) % P.length];
       const ka = vkey(a), kb = vkey(b);
       const ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
       if (seenEdge.has(ek)) continue;
       seenEdge.add(ek);
-      lp.push(a.x * 0.995, a.y * 0.995, a.z * 0.995, b.x * 0.995, b.y * 0.995, b.z * 0.995);
+      lp.push(a[0] * 0.995, a[1] * 0.995, a[2] * 0.995, b[0] * 0.995, b[1] * 0.995, b[2] * 0.995);
     }
   }
   const lg = new THREE.BufferGeometry();

@@ -679,7 +679,7 @@ test('seam shells and touch-action stay ordered (occluder < seams < cells)', asy
   const [html, main] = await Promise.all([readText('./index.html'), readText('./main.js')]);
   const occ = main.match(/SphereGeometry\((0\.\d+),/);
   assert.ok(occ, 'occluder sphere radius found');
-  const seam = main.match(/a\.x \* (0\.\d+), a\.y \* \1, a\.z \* \1/);
+  const seam = main.match(/a(?:\.x|\[0\]) \* (0\.\d+), a(?:\.y|\[1\]) \* \1, a(?:\.z|\[2\]) \* \1/);
   assert.ok(seam, 'seam shell radius found (same factor on x/y/z)');
   assert.ok(Number(occ[1]) < Number(seam[1]) && Number(seam[1]) < 1,
     `occluder ${occ[1]} < seams ${seam[1]} < cell plane 1`);
