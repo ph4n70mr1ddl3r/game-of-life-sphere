@@ -366,9 +366,9 @@ function step() {
   // single shift is sufficient). Sparkline window = last HISTORY_MAX gens.
   if (history.length > HISTORY_MAX) history.shift();
   sparkDirty = true; // redrawn once per frame, not once per step
-  // Age cells that survive: increment age, but clamp at MAX_AGE (0xffff) to
-  // prevent Uint16 wrap-around (cells survive visually at age 22+ long before
-  // this clamp matters; color saturates at C_OLD by age 22).
+  // (Aging happens inside stepGeneration: survivors' ages are incremented and
+  // clamped at MAX_AGE there, dead cells reset to 0 — step() only propagates
+  // the resulting state flags.)
 }
 
 // ---------------- per-instance visuals ----------------
