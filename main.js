@@ -382,23 +382,27 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
 
 /**
  * Write per-instance colors from alive/age state using the age-to-color
- * mapping above, then flag the instanceColor buffers for upload.
+ * mapping: age 1 → C_NEW (bright aqua newborn), ages 2–6 linear blend
+ * toward C_MID (fully C_MID at age 6), ages 7–22 additionally blend
+ * toward C_OLD (fully C_OLD at age 22), alive cells saturate at C_OLD
+ * beyond age 22; dead cells → C_DEAD.
+ *
+ * Two-stage lerp: C_NEW → C_MID → C_OLD.  The first lerp interpolates
+ * between newborn and mid-blue; the second additionally interpolates
+ * toward oldest-violet.  Because t1 = 1 for all ages ≥ 6, cells age 6–22
+ * are blended from C_MID toward C_OLD, and cells ≥ 22 display C_OLD.
  */
 function updateInstances() {
   for (let i = 0; i < N; i++) {
     const c = cells[i];
     if (alive[i]) {
       const a = age[i];
-      // Stage 1 (ages 2–6): new-born aqua → mid-blue
-      //   t1 = 0 at age 1, t1 = 1 at age 6
+      // t1 [0..1]: age 1→0, age 6→1  (new-born aqua → mid-blue)
       const t1 = Math.min(1, Math.max(0, (a - 1) / 5));
-      // Stage 2 (ages 7–22): mid-blue → oldest-violet
-      //   t2 = 0 at age 6, t2 = 1 at age 22
+      // t2 [0..1]: age 6→0, age 22→1  (mid-blue → oldest-violet)
       const t2 = Math.min(1, Math.max(0, (a - 6) / 16));
-      // Two-stage lerp: C_NEW → C_MID → C_OLD.
-      //   After first lerp: color = C_NEW * (1 - t1) + C_MID * t1
-      //   After second lerp: result = [C_NEW * (1 - t1) + C_MID * t1] * (1 - t2) + C_OLD * t2
-      //   = C_NEW * (1 - t1) * (1 - t2) + C_MID * t1 * (1 - t2) + C_OLD * t2
+      // Stage 1: lerp C_NEW → C_MID by t1
+      // Stage 2: lerp the result toward C_OLD by t2
       _c.copy(C_NEW);
       _c.lerp(C_MID, t1);
       _c.lerp(C_OLD, t2);
@@ -659,11 +663,12 @@ function paintAt(x, y) {
       hit.object.getMatrixAt(hit.instanceId, _m);
       _m.multiplyMatrices(hit.object.matrixWorld, _m);
       _nrm.copy(hit.face.normal).transformDirection(_m);
-      // For a flat cell plane n·Q = 1, so n·D = (1 − n·O)/|Q − O|: dot < -1e-6
-      // is the exact near-hemisphere test (n·O > 1 + 1e-6·|Q − O|) and also
-      // rejects edge-on limb hits (dot ≈ 0) whose slivers are not a reliable
-      // "aimed at this cell" signal — those go to the fallback. No separate
-      // distance guard is needed: the dot test already implies n·O > 1.
+      // Near-hemisphere test: for a flat cell plane n·Q = 1, the dot product
+      // n·D (normal · ray direction) < -1e-6 means the hit point is on the
+      // near side of the cell (facing the camera).  We reject when
+      // n·D >= -1e-6 i.e. back-facing or edge-on limb hits whose slivers
+      // are not a reliable "aimed at this cell" signal.  The lifted normal
+      // test is equivalent to n·O > 1 so no separate distance guard is needed.
       if (_nrm.dot(raycaster.ray.direction) >= -1e-6) hit = null;
     }
   }
