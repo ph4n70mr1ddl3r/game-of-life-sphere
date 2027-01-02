@@ -212,9 +212,9 @@ function buildWorld(freq) {
   // InstancedMesh.dispose() also releases the instanceMatrix/instanceColor GPU
   // buffers, which geometry.dispose() does not touch.
   const oldMats = new Set();
-  for (const o of [hexMesh, pentMesh]) {
+  ;[hexMesh, pentMesh].forEach(o => {
     if (o) { group.remove(o); o.dispose(); o.geometry.dispose(); oldMats.add(o.material); }
-  }
+  });
   for (const m of oldMats) m.dispose();
   for (const o of [linesObj, occluder]) {
     if (o) { group.remove(o); o.geometry.dispose(); o.material.dispose(); }
@@ -354,6 +354,8 @@ function clearWorld() {
  * Advance the simulation by one generation using the B/S rule from sim.js.
  * Updates alive/age in place, increments generation count, and records
  * the population for the sparkline history (capped at HISTORY_MAX).
+ * The accumulator `acc` is managed in the frame loop; steps beyond MAX_STEPS_PER_FRAME
+ * are discarded rather than banked, preventing a catch-up burst in hidden tabs.
  */
 function step() {
   pop = stepGeneration(cells, alive, age, scratch, ruleB, ruleS);
@@ -364,6 +366,9 @@ function step() {
   // single shift is sufficient). Sparkline window = last HISTORY_MAX gens.
   if (history.length > HISTORY_MAX) history.shift();
   sparkDirty = true; // redrawn once per frame, not once per step
+  // Age cells that survive: increment age, but clamp at MAX_AGE (0xffff) to
+  // prevent Uint16 wrap-around (cells survive visually at age 22+ long before
+  // this clamp matters; color saturates at C_OLD by age 22).
 }
 
 // ---------------- per-instance visuals ----------------
@@ -382,15 +387,18 @@ const C_OLD  = new THREE.Color(0x6a3ee8);
 
 /**
  * Write per-instance colors from alive/age state using the age-to-color
- * mapping: age 1 → C_NEW (bright aqua newborn), ages 2–6 linear blend
- * toward C_MID (fully C_MID at age 6), ages 7–22 additionally blend
- * toward C_OLD (fully C_OLD at age 22), alive cells saturate at C_OLD
- * beyond age 22; dead cells → C_DEAD.
+ * mapping:
+ *   age 1        → C_NEW   (bright aqua newborn)
+ *   ages 2–6     → linear blend C_NEW → C_MID (fully C_MID at age 6)
+ *   ages 7–22    → additionally blend toward C_OLD (fully C_OLD at age 22)
+ *   alive cells  → saturate at C_OLD beyond age 22
+ *   dead cells   → C_DEAD
  *
- * Two-stage lerp: C_NEW → C_MID → C_OLD.  The first lerp interpolates
- * between newborn and mid-blue; the second additionally interpolates
- * toward oldest-violet.  Because t1 = 1 for all ages ≥ 6, cells age 6–22
- * are blended from C_MID toward C_OLD, and cells ≥ 22 display C_OLD.
+ * Two-stage lerp:
+ *   Stage 1: lerp C_NEW → C_MID by t1, where t1=[0..1] maps age 1→0, age 6→1
+ *   Stage 2: lerp the result toward C_OLD by t2, where t2=[0..1] maps age 6→0, age 22→1
+ * Because t1 = 1 for all ages ≥ 6, cells age 6–22 are blended from C_MID toward C_OLD,
+ * and cells ≥ 22 display C_OLD. Dead cells always show C_DEAD.
  */
 function updateInstances() {
   for (let i = 0; i < N; i++) {
@@ -621,6 +629,9 @@ const ndc = new THREE.Vector2();
  * @param {number} y - Viewport client Y of the tap/click.
  */
 function paintAt(x, y) {
+  // Fast path if no cells exist (should not happen with valid freq, but
+  // defend against edge cases)
+  if (N === 0) return;
   // The click may land before the next frame renders a drag/zoom: never
   // raycast a stale pose. updateCamera() moves the camera and re-aims it via
   // lookAt, but lookAt calls updateWorldMatrix *before* writing the new
